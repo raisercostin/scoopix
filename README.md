@@ -503,7 +503,7 @@ Working now:
 
 ## 📝 Roadmap and Work Log
 
-All work, both completed and open, is tracked in [`.act/acts.md`](.act/acts.md). Each item ("act") lists its status, and closed acts record what changed and how it was verified. Longer designs live next to it, e.g. [`.act/act42-*.md`](.act/) for live source installs.
+All work, both completed and open, is tracked in [`.act/acts.md`](.act/acts.md). Each item ("act") lists its status, and closed acts record what changed and how it was verified. Longer designs live next to it, e.g. [act42](.act/act42-add-live-source-installs-that-rebuild-rust-and-d.md) for live source installs.
 
 ## 🙏 Thanks
 
