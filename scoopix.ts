@@ -499,7 +499,7 @@ function displayCommandName(shimName: string): string {
 
 /**
  * Aligned columns: command names, `<bucket>/<name>:<version>`, then `@ [live:]<source>` for installed
- * apps or `available - <description>` for catalog apps. `--full` adds indented description and provides.
+ * apps or the description for catalog apps that are not installed (command column `-`). `--full` adds indented description and provides.
  */
 function renderAppRows(rows: AppListRow[], full: boolean): string[] {
   if (rows.length === 0) return [];
@@ -517,7 +517,7 @@ function renderAppRows(rows: AppListRow[], full: boolean): string[] {
         ? `@ ${live}${row.source}${row.sourceFromManifest ? " (bucket manifest)" : ""}`
         : row.live ? "@ live" : "";
     } else {
-      tail = row.description ? `available - ${row.description}` : "available";
+      tail = row.description ?? "";
     }
     lines.push(`${commands(row).padEnd(commandWidth)}  ${pkg(row).padEnd(pkgWidth)}  ${tail}`.trimEnd());
     if (full && row.installed && row.description) lines.push(`${indent}${row.description}`);
@@ -4447,7 +4447,7 @@ async function runAutotest(test = "all") {
 
       const catalog = (await catalogAppLines(false)).join("\n");
       assertIncludes(catalog, "alpha/multi:", "catalog listing should include available app");
-      assertIncludes(catalog, "available - alpha duplicate-name candidate", "catalog listing should describe available app");
+      assertIncludes(catalog, "alpha duplicate-name candidate", "catalog listing should describe available app");
       assertIncludes(catalog, "duplicate/multi:", "catalog listing should include duplicate bucket app");
 
       const filtered = (await catalogAppLines(false, "spaced")).join("\n");
