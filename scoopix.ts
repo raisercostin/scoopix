@@ -479,22 +479,48 @@ async function pinnedInstalledVersion(appName: string): Promise<SavedVersion | n
   return saved.apps[state.owner]?.find((entry) => entry.version === current && entry.pinned) ?? null;
 }
 
-async function formatAppLine(
-  bucket: string,
-  app: string,
-  meta: ScoopixApp,
-  installed: string | null,
-  full = true,
-  source?: string,
-): Promise<string> {
-  const appName = `${bucket}/${app}`;
-  const description = meta.description ?? "";
-  const provides = meta.provides?.length ? ` (provides: ${meta.provides.join(", ")})` : "";
-  const installedText = installed ? ` [installed: ${installed}]` : "";
-  const sourceText = full && source ? ` (source: ${source})` : "";
-  return description
-    ? `${appName} - ${description}${provides}${installedText}${sourceText}`
-    : `${appName}${provides}${installedText}${sourceText}`;
+interface AppListRow {
+  id: string;
+  description?: string;
+  provides?: string[];
+  installed?: string;
+  /** Bucket manifest version, shown for apps that are not installed. */
+  available?: string;
+  live?: boolean;
+  source?: string;
+  sourceFromManifest?: boolean;
+}
+
+/** One-line form used by plain `list`; kept stable for scripts and autotests. */
+function formatAppLine(row: AppListRow): string {
+  const provides = row.provides?.length ? ` (provides: ${row.provides.join(", ")})` : "";
+  const installed = row.installed ? ` [installed: ${row.installed}${row.live ? ", live" : ""}]` : "";
+  return row.description ? `${row.id} - ${row.description}${provides}${installed}` : `${row.id}${provides}${installed}`;
+}
+
+/**
+ * Block form used by `list --full`: an aligned header per app (id, version, flags),
+ * then indented description and source lines.
+ */
+function formatAppBlocks(rows: AppListRow[]): string[] {
+  const idWidth = Math.max(...rows.map((row) => row.id.length));
+  const version = (row: AppListRow) => row.installed ?? row.available ?? "-";
+  const versionWidth = Math.max(...rows.map((row) => version(row).length));
+  const indent = " ".repeat(idWidth + 2);
+  const lines: string[] = [];
+  for (const row of rows) {
+    const flags = [row.live ? "live" : "", row.installed ? "" : "available"].filter(Boolean).join(" ");
+    lines.push(`${row.id.padEnd(idWidth)}  ${version(row).padEnd(versionWidth)}  ${flags}`.trimEnd());
+    if (row.description) lines.push(`${indent}${row.description}`);
+    if (row.provides?.length) lines.push(`${indent}provides: ${row.provides.join(", ")}`);
+    if (row.source) lines.push(`${indent}source:   ${row.source}${row.sourceFromManifest ? "  (from bucket manifest)" : ""}`);
+  }
+  return lines;
+}
+
+function renderAppRows(rows: AppListRow[], full: boolean): string[] {
+  if (rows.length === 0) return [];
+  return full ? formatAppBlocks(rows) : rows.map(formatAppLine);
 }
 
 /** Where an installed app came from: local source file, source URL, or git repo path. */
@@ -512,14 +538,25 @@ function manifestSourceText(meta?: unknown): string | undefined {
   const m = meta as { url?: unknown; git?: unknown; path?: unknown } | undefined;
   const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
   const git = text(m?.git);
-  const source = git ? (text(m?.path) ? `${git} ${text(m?.path)}` : git) : text(m?.url);
-  return source ? `${source}, from bucket manifest` : undefined;
+  return git ? (text(m?.path) ? `${git} ${text(m?.path)}` : git) : text(m?.url);
 }
 
-async function installedLabel(app: string, state: Awaited<ReturnType<typeof readAppState>>): Promise<string | null> {
+type InstalledAppState = Awaited<ReturnType<typeof readAppState>>;
+
+async function installedRow(id: string, app: string, meta: ScoopixApp | undefined, state: InstalledAppState): Promise<AppListRow | null> {
   const installed = await installedVersion(app);
   if (!installed) return null;
-  return state?.provenance?.sourceMode === "live" ? `${installed}, live` : installed;
+  const recorded = installedSourceText(state?.provenance);
+  const declared = recorded ? undefined : manifestSourceText(meta);
+  return {
+    id,
+    description: meta?.description,
+    provides: meta?.provides,
+    installed,
+    live: state?.provenance?.sourceMode === "live",
+    source: recorded ?? declared,
+    sourceFromManifest: Boolean(declared),
+  };
 }
 
 function appMatchesQuery(bucket: string, app: string, meta: ScoopixApp, query?: string): boolean {
@@ -537,35 +574,34 @@ function appMatchesQuery(bucket: string, app: string, meta: ScoopixApp, query?: 
 
 async function catalogAppLines(full: boolean, query?: string): Promise<string[]> {
   const buckets = await loadAllBuckets();
-  const lines: string[] = [];
+  const rows: AppListRow[] = [];
   const listed = new Set<string>();
   for (const [bucket, manifest] of buckets) {
     for (const [app, meta] of Object.entries(manifest)) {
       if (!appMatchesQuery(bucket, app, meta, query)) continue;
-      listed.add(`${bucket}/${app}`);
+      const id = `${bucket}/${app}`;
+      listed.add(id);
       const state = await readAppState(app);
       // Only the installed owner is marked; dev/rtee being installed does not make main/rtee installed.
-      const owned = !state?.owner || state.owner === `${bucket}/${app}`;
-      const installed = owned ? await installedLabel(app, state) : null;
-      const source = installed ? installedSourceText(state?.provenance) ?? manifestSourceText(meta) : undefined;
-      lines.push(await formatAppLine(bucket, app, meta, installed, full, source));
+      const owned = !state?.owner || state.owner === id;
+      const row = owned ? await installedRow(id, app, meta as ScoopixApp, state) : null;
+      const appMeta = meta as ScoopixApp;
+      rows.push(row ?? { id, description: appMeta.description, provides: appMeta.provides, available: appMeta.version });
     }
   }
-  // Installed apps whose owner is not a configured bucket (local sources, URLs) are part of "all" too.
+  // Installed apps whose owner is not a configured bucket (direct installs) are part of "all" too.
   if (await pathExistsNoFollow(APPS_DIR)) {
     for await (const entry of Deno.readDir(APPS_DIR)) {
       if (!entry.isDirectory) continue;
       const state = await readAppState(entry.name);
       if (!state?.owner || listed.has(state.owner)) continue;
       const [bucket, app] = state.owner.includes("/") ? state.owner.split("/") : ["<unknown>", entry.name];
-      const meta: ScoopixApp = { version: state.version, description: undefined } as ScoopixApp;
-      if (!appMatchesQuery(bucket, app, meta, query)) continue;
-      const installed = await installedLabel(entry.name, state);
-      if (!installed) continue;
-      lines.push(await formatAppLine(bucket, app, meta, installed, full, installedSourceText(state.provenance)));
+      if (!appMatchesQuery(bucket, app, { version: state.version } as ScoopixApp, query)) continue;
+      const row = await installedRow(`${bucket}/${app}`, entry.name, undefined, state);
+      if (row) rows.push(row);
     }
   }
-  return lines;
+  return renderAppRows(rows, full);
 }
 
 async function listApps(full: boolean, installedOnly = true, query?: string) {
@@ -591,27 +627,18 @@ async function installedAppLines(full: boolean): Promise<string[]> {
     return [];
   }
 
-  const lines: string[] = [];
+  const rows: AppListRow[] = [];
   for await (const entry of Deno.readDir(APPS_DIR)) {
     if (!entry.isDirectory) continue;
     const app = entry.name;
-    const installed = await installedVersion(app);
-    if (!installed) continue;
-
+    if (!(await installedVersion(app))) continue;
     const found = await findApp(app, { allowInstalledOwnerStub: true });
     const state = await readAppState(app);
-    lines.push(
-      await formatAppLine(
-        found?.bucket ?? "<unknown>",
-        app,
-        found?.info ?? { version: installed },
-        (await installedLabel(app, state)) ?? installed,
-        full,
-        installedSourceText(state?.provenance) ?? manifestSourceText(found?.info),
-      ),
-    );
+    const row = await installedRow(`${found?.bucket ?? "<unknown>"}/${app}`, app, found?.info, state);
+    if (row) rows.push(row);
   }
-  return lines;
+  rows.sort((a, b) => a.id.localeCompare(b.id));
+  return renderAppRows(rows, full);
 }
 
 async function listInstalledApps(full: boolean) {
