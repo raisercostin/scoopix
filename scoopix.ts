@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-net --allow-read --allow-write --allow-env --allow-run
 import { ensureDir } from "https://deno.land/std@0.224.0/fs/ensure_dir.ts";
 import { exists } from "https://deno.land/std@0.224.0/fs/exists.ts";
-import { basename, dirname, extname, isAbsolute, join, relative } from "https://deno.land/std@0.224.0/path/mod.ts";
+import { basename, dirname, extname, isAbsolute, join, relative, toFileUrl } from "https://deno.land/std@0.224.0/path/mod.ts";
 import { Command } from "https://deno.land/x/cliffy@v1.0.0-rc.4/command/mod.ts";
 
 function passwdHome(user: string): string | null {
@@ -200,7 +200,7 @@ export interface ScoopixApp {
   healthcheck?: ScoopixHealthcheck;
   arch?: Record<string, ScoopixArchEntry>;
   docker?: ScoopixDocker;
-  rustc?: { args?: string[] };
+  rustc?: { args?: string[]; fallbackArgs?: string[] };
   srcVersionDetector?: ScoopixSrcVersionDetector;
   sourceReplacements?: ScoopixSourceReplacement[];
 }
@@ -1260,6 +1260,18 @@ async function upgradeDirectLocalSource(app: string, opts: any = {}): Promise<bo
 }
 
 async function upgradeApp(app: string, opts: any = {}): Promise<boolean> {
+  const parsed = parseVersionedAppSpec(app);
+  const name = parsed.app.split("/").pop()!;
+  const state = await readAppState(name);
+  const sourceUrl = state?.provenance?.directSourceUrl;
+  if (typeof sourceUrl === "string") {
+    if (parsed.app.includes("/") && parsed.app !== state!.owner) {
+      throw new Error(`'${name}' is installed as ${state!.owner}, not ${parsed.app}`);
+    }
+    if (opts.fromBucket || opts.updateBucketManifest) throw new Error("A bucketless source has no bucket manifest");
+    await installApp(sourceUrl, { ...opts, name, version: opts.version ?? parsed.version });
+    return (await installedVersion(name)) !== state!.version || Boolean(opts.ignoreBuildCache || opts.ignoreDownloadCache);
+  }
   const directSourceChanged = await upgradeDirectLocalSource(app, opts);
   if (directSourceChanged !== null) return directSourceChanged;
 
@@ -1483,6 +1495,8 @@ async function resolveAppInfo(
   app: string,
   opts: any = {},
 ): Promise<{ appName: string; version: string; info: ScoopixApp; bucket: string }> {
+  const remoteSource = directRemoteRustSourceApp(app, opts);
+  if (remoteSource) return remoteSource;
   const directSource = await directLocalRustSourceApp(app, opts);
   if (directSource) return directSource;
 
@@ -1532,6 +1546,36 @@ function appNameFromSourcePath(path: string): string {
   return safeStateName(name).replace(/^[.-]+|[.-]+$/g, "") || "app";
 }
 
+function directRemoteRustSourceApp(app: string, opts: any = {}) {
+  const git = gitUrlSource(app) ?? githubBlobSource(app);
+  const path = git?.path ?? (/^https?:\/\//i.test(app) ? new URL(app).pathname : "");
+  if (!path.toLowerCase().endsWith(".rs")) return null;
+  const appName = opts.name ?? appNameFromSourcePath(path);
+  assertSafeShimName(appName, "--name");
+  return {
+    appName, version: "0.0.0", bucket: "source",
+    info: {
+      version: "0.0.0", type: "src" as const, url: app,
+      ...(git ?? {}),
+      bin: Deno.build.os === "windows" ? `${appName}.exe` : appName,
+      rustc: { args: ["--edition", "2024"] },
+      srcVersionDetector: { pattern: 'const VERSION: &str = "([^"\\n]+)";' },
+    },
+  };
+}
+
+async function prepareRemoteRustSnapshot(appName: string, infoObj: ScoopixApp) {
+  const response = await fetch(infoObj.url!);
+  if (!response.ok) throw new Error(`Failed to download Rust source: HTTP ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
+  const sourcePath = join(CACHE_DIR, "direct-sources", `${safeStateName(appName)}#h${sha256}.rs`);
+  await ensureDir(dirname(sourcePath));
+  await Deno.writeFile(sourcePath, bytes);
+  const formalVersion = await formalSourceVersion(sourcePath, infoObj);
+  return { sourcePath, sha256, version: `${formalVersion}.h${sha256.slice(0, 12)}` };
+}
+
 async function directLocalRustSourceApp(
   app: string,
   opts: any = {},
@@ -1550,7 +1594,8 @@ async function directLocalRustSourceApp(
       type: "src",
       url: `file://${path}`,
       bin,
-      rustc: {},
+      // Prefer the current edition, but keep existing local sources installable.
+      rustc: { args: ["--edition", "2024"], fallbackArgs: [] },
       srcVersionDetector: { pattern: "const VERSION: &str = \\\"([^\\\"]+)\\\";" },
       description: `Local Rust source ${path}`,
     },
@@ -1927,8 +1972,21 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
 
   await ensureDir(dirname(dest));
   const crateName = safeStateName(appName).replace(/^[^A-Za-z_]/, "_").replace(/[^A-Za-z0-9_]/g, "_");
-  const args = [sourcePath, "--crate-name", crateName, "-O", ...(infoObj.rustc?.args ?? []), "-o", dest];
-  await runCommandWithLogs(rustcPath, args, `rustc build for '${appName}'`, Deno.cwd(), { briefFailure: true });
+  const rustcArgsFor = (extra: string[]) => [sourcePath, "--crate-name", crateName, "-O", ...extra, "-o", dest];
+  let args = rustcArgsFor(infoObj.rustc?.args ?? []);
+  try {
+    await runCommandWithLogs(rustcPath, args, `rustc build for '${appName}'`, Deno.cwd(), { briefFailure: true });
+  } catch (preferredError) {
+    const fallbackArgs = infoObj.rustc?.fallbackArgs;
+    if (!fallbackArgs) throw preferredError;
+    warn(`rustc build for '${appName}' failed with ${(infoObj.rustc?.args ?? []).join(" ")}; retrying with rustc's default edition.`);
+    args = rustcArgsFor(fallbackArgs);
+    try {
+      await runCommandWithLogs(rustcPath, args, `rustc fallback build for '${appName}'`, Deno.cwd(), { briefFailure: true });
+    } catch {
+      throw preferredError;
+    }
+  }
   await Deno.chmod(dest, 0o755).catch(() => {});
   const rustcVersion = await captureCommand(rustcPath, ["--version"]);
   const buildInfo = await buildSourcePlaceholders(appName, version, infoObj, opts.git ?? {});
@@ -1939,7 +1997,8 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
     url: infoObj.url,
     sourceFile: opts.localSource?.livePath,
     cachedSource: opts.localSource?.snapshotPath,
-    sourceSha256: opts.localSource?.sha256,
+    sourceSha256: opts.localSource?.sha256 ?? opts.remoteSource?.sha256,
+    directSourceUrl: opts.directSourceUrl,
     git: sourceInfo?.git ?? opts.git?.gitRoot,
     ref: sourceInfo?.ref ?? opts.git?.ref,
     path: sourceInfo?.path ?? opts.git?.path,
@@ -2072,13 +2131,69 @@ async function postInstallVerify(
   });
 }
 
+async function installDenoSource(source: string, opts: any) {
+  const remote = /^https?:\/\//i.test(source);
+  if (remote && opts.live) throw new Error("--live currently requires a local Deno source path");
+  const sourceFile = remote ? source : await Deno.realPath(source);
+  const appName = opts.name ?? appNameFromSourcePath(remote ? new URL(source).pathname : sourceFile);
+  assertSafeShimName(appName, "--name");
+  const owner = `local/${appName}`;
+  const bytes = remote ? await (async () => {
+    const response = await fetch(source);
+    if (!response.ok) throw new Error(`Failed to fetch ${source}: HTTP ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  })() : await Deno.readFile(sourceFile);
+  const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
+  const version = `${opts.live ? "live" : "source"}.h${hash.slice(0, 12)}`;
+  const command = `${opts.shimPrefix ?? ""}${opts.as ?? appName}`;
+  assertSafeShimName(command, "--as/--shim-prefix");
+  const names = Deno.build.os === "windows" ? [command, `${command}.cmd`] : [command];
+  const versionDir = join(APPS_DIR, appName, version);
+  await assertAppAvailable(appName, owner, version, opts);
+  for (const name of names) {
+    await assertShimAvailable(name, join(BIN_DIR, name), owner, version, appName, join(versionDir, "bin", name));
+  }
+  await ensureDir(versionDir);
+  let entrypoint = remote ? source : toFileUrl(sourceFile).href;
+  let cachedSource: string | undefined;
+  if (!remote && !opts.live) {
+    cachedSource = join(versionDir, "source", basename(sourceFile));
+    await ensureDir(dirname(cachedSource));
+    await Deno.writeFile(cachedSource, bytes);
+    entrypoint = toFileUrl(cachedSource).href;
+  }
+  await runCommandWithLogs(Deno.execPath(), [
+    "install", "--global", "--allow-all", "--force", "--root", versionDir,
+    ...(remote ? ["--reload"] : []),
+    "--name", command, entrypoint,
+  ], `install Deno source '${appName}'`, remote ? Deno.cwd() : dirname(sourceFile), { briefFailure: true });
+  const provenance = {
+    sourceType: remote ? "url" : "direct", sourceMode: remote ? "remote" : opts.live ? "live" : "snapshot",
+    cachedSource,
+    sourceFile: remote ? undefined : sourceFile, url: remote ? source : undefined,
+    sourceSha256: hash, builder: "deno", deno: Deno.version.deno,
+    commandName: command, buildTime: new Date().toISOString(),
+  };
+  for (const name of names) {
+    if (!(await exists(join(versionDir, "bin", name)))) {
+      throw new Error(`Deno did not generate expected launcher: ${name}`);
+    }
+  }
+  for (const name of names) await linkAppBinaries(owner, appName, version, name, name, provenance);
+  await removeObsoleteOwnedShims(owner, new Set(names));
+}
+
 async function installApp(app: string, opts: any = {}) {
+  if (/\.(?:ts|tsx|js|jsx|mts|mjs)(?:[?#].*)?$/i.test(app)) {
+    await installDenoSource(app, opts);
+    return;
+  }
   info(`installApp called with app='${app}'`);
   const installOpts = { ...opts, requestedApp: opts.requestedApp ?? app };
-  const parsed = parseVersionedAppSpec(app);
+  const parsed = directRemoteRustSourceApp(app, opts) ? { app, version: undefined } : parseVersionedAppSpec(app);
   const requestedVersion = installOpts.version ?? parsed.version;
 
-  if (!installOpts.sourceFile && parsed.app.toLowerCase().endsWith(".rs")) {
+  if (!installOpts.sourceFile && !/^(?:https?:\/\/|git\+)/i.test(parsed.app) && parsed.app.toLowerCase().endsWith(".rs")) {
     installOpts.sourceFile = parsed.app;
   }
   if (installOpts.live && !installOpts.sourceFile) {
@@ -2089,6 +2204,7 @@ async function installApp(app: string, opts: any = {}) {
   const bucket = resolved.bucket;
   let version = installOpts.resolvedVersion ?? resolved.version;
   let infoObj = installOpts.resolvedInfo ?? resolved.info;
+  if (bucket === "source") installOpts.directSourceUrl = app;
 
   if (requestedVersion && !installOpts.resolvedVersion && !installOpts.resolvedInfo && !(resolved.info.type === "src" && resolved.info.rustc && resolved.info.git)) {
     const appId = `${bucket}/${appName}`;
@@ -2137,6 +2253,13 @@ async function installApp(app: string, opts: any = {}) {
   }
 
   const localSource = infoObj.type === "src" && infoObj.rustc ? await prepareLocalSource(appName, version, infoObj, installOpts) : null;
+  if (bucket === "source" && !sourceGitInfo(infoObj)) {
+    const remoteSource = await prepareRemoteRustSnapshot(appName, infoObj);
+    version = remoteSource.version;
+    infoObj = { ...infoObj, version };
+    installOpts.sourcePath = remoteSource.sourcePath;
+    installOpts.remoteSource = remoteSource;
+  }
   const gitSource = !localSource && infoObj.type === "src" && infoObj.rustc ? await prepareGitSource(appName, version, infoObj, installOpts) : null;
   if (localSource || gitSource) {
     version = (localSource ?? gitSource)!.version;
@@ -2163,10 +2286,20 @@ async function installApp(app: string, opts: any = {}) {
   };
 
   if (canUseInstalled && await allDestinationsExist()) {
+    const previous = await readAppState(appName);
+    const cachedProvenance = previous?.owner === packageId && previous.version === version
+      ? previous.provenance
+      : installOpts.directSourceUrl ? {
+        directSourceUrl: installOpts.directSourceUrl,
+        sourceType: sourceGitInfo(infoObj) ? "git" : "url",
+        url: infoObj.url,
+        sourceSha256: installOpts.remoteSource?.sha256,
+        artifactSha256: await sha256File(dest),
+      } : undefined;
     if (await isAppLinked(appName, version, binName, shimName)) {
       const shimTarget = join(APPS_DIR, appName, "current", "bin", binName);
       await assertShimAvailable(shimName, join(BIN_DIR, shimName), packageId, version, appName, shimTarget);
-      await writeAppState(appName, packageId, version);
+      await writeAppState(appName, packageId, version, cachedProvenance);
       await writeShimState(shimName, packageId, version, shimTarget);
       if (!installOpts.suppressOutput) {
         console.log(`Already installed: ${packageId}:${version}.`);
@@ -2181,6 +2314,7 @@ async function installApp(app: string, opts: any = {}) {
         version,
         candidate,
         shimNames[index],
+        cachedProvenance,
       );
     }
     await removeObsoleteOwnedShims(packageId, new Set(shimNames));
@@ -2319,12 +2453,25 @@ async function removeAppState(appName: string) {
 async function assertAppAvailable(appName: string, requestedOwner: string, version: string, opts: any = {}) {
   const state = await readAppState(appName);
   if (state && state.owner !== requestedOwner) {
-    const hint = requestedOwner.startsWith("local/") && !opts.name
-      ? ` Use --name to choose a separate package identity, for example: --name ${appName}-dev. Use --as only for the command/shim name.`
-      : "";
-    throw new Error(
-      `package collision: app directory '${appName}' is already owned by ${state.owner}:${state.version}; requested by ${requestedOwner}:${version}.${hint}`,
-    );
+    const source = opts.requestedApp ?? requestedOwner;
+    const args = ["install", source];
+    if (opts.name) args.push("--name", opts.name);
+    if (opts.as) args.push("--as", opts.as);
+    if (opts.shimPrefix) args.push("--shim-prefix", opts.shimPrefix);
+    if (opts.approveRustcBuild) args.push("--approve-rustc-build");
+    if (opts.live) args.push("--live");
+    throw new Error([
+      `package collision: app directory '${appName}' is already owned by ${state.owner}:${state.version}; requested by ${requestedOwner}:${version}.`,
+      `The installed package and this request have different source identities. Scoopix will not replace one with the other automatically.`,
+      "--force rebuilds/reinstalls a package; it does not change package ownership or bypass this collision.",
+      `To replace the installed package with the requested source:`,
+      `  ${formatCommand("scoopix", ["uninstall", state.owner])}`,
+      `  ${formatCommand("scoopix", args)}`,
+      "Uninstall removes all installed versions and owned shims for that package. It leaves the original local source file untouched.",
+      ...(requestedOwner.startsWith("local/") || requestedOwner.startsWith("source/") ? [
+        `To keep both, choose a separate package identity with --name ${appName}-dev and a distinct command with --as ${appName}-dev. --as alone does not change package ownership.`,
+      ] : []),
+    ].join("\n"));
   }
 
   const appDir = join(APPS_DIR, appName);
@@ -3146,7 +3293,10 @@ async function withInstallLock<T>(app: string, fn: () => Promise<T>): Promise<T>
       // Keep the lock path as the main diagnostic.
     }
     throw new Error(
-      `another install is already running or a previous install left a lock\nLock: ${lockDir}\nOwner: ${ownerText}`,
+      `another install is already running or a previous install left a lock\nLock: ${lockDir}\nOwner: ${ownerText}\n` +
+      "--force controls reinstall/build caches; it does not bypass an install lock.\n" +
+      "If the recorded installer is still running, wait for it to finish. Otherwise, verify that no install for this package is running before removing the lock directory shown above and retrying.\n" +
+      "The current lock check uses PID existence, not process start time: an old lock can refer to a PID that has since been reused. An old timestamp alone does not prove the lock is stale.",
     );
   }
 
@@ -3414,6 +3564,12 @@ function formatShellInits(suggestions: ShellInitSuggestion[]): string[] {
   });
 }
 
+function shellNameFromPath(shellPath: string): string {
+  // SHELL may be a POSIX path (/usr/bin/bash) or a Windows path (C:\...\bash.exe).
+  const base = shellPath.split(/[\\/]/).pop() ?? "";
+  return base.replace(/\.exe$/i, "") || "sh";
+}
+
 function currentShellName(shellArg?: string): string {
   if (shellArg) return shellArg;
   const envShell = Deno.env.get("SHELL");
@@ -3564,12 +3720,6 @@ async function removeShellPath(
   }
   const updated = contents.replace(block, "\n").replace(SCOOPIX_EXPORT_LINE, "").replace(/\n{3,}/g, "\n\n");
   await Deno.writeTextFile(rcFile, updated);
-function shellNameFromPath(shellPath: string): string {
-  // SHELL may be a POSIX path (/usr/bin/bash) or a Windows path (C:\...\bash.exe).
-  const base = shellPath.split(/[\\/]/).pop() ?? "";
-  return base.replace(/\.exe$/i, "") || "sh";
-}
-
   await chownToSudoUser(rcFile);
   if (!opts.quietChanged) console.log(`Removed Scoopix PATH block from ${rcFile}`);
   return true;
@@ -3906,6 +4056,7 @@ function assertNotIncludes(haystack: string, needle: string, message: string) {
 }
 
 const AUTOTESTS = [
+  "remote-rust",
   "locks",
   "install-force",
   "install-alias",
@@ -3922,6 +4073,10 @@ function printAutotests() {
 }
 
 async function runAutotest(test = "all") {
+  if (test === "remote-rust") {
+    await testRemoteRustInstall();
+    return;
+  }
   if (test === "list") {
     printAutotests();
     return;
@@ -4045,6 +4200,8 @@ async function runAutotest(test = "all") {
         await Deno.remove(activeLockDir, { recursive: true }).catch(() => {});
       }
       assertIncludes(activeLockMessage, `Lock: ${activeLockDir}`, "active lock error should include lock path");
+      assertIncludes(activeLockMessage, "does not bypass an install lock", "lock error should explain force semantics");
+      assertIncludes(activeLockMessage, "PID that has since been reused", "lock error should explain PID uncertainty");
     };
 
     const testInstallForce = async () => {
@@ -4325,6 +4482,10 @@ async function runAutotest(test = "all") {
       "collision should identify the current owner",
     );
     const afterCollision = (await installedAppLines(false)).join("\n");
+    assertIncludes(collisionMessage, "--force rebuilds/reinstalls", "collision should explain force semantics");
+    assertIncludes(collisionMessage, "scoopix uninstall alpha/same", "collision should identify exact owner to uninstall");
+    assertIncludes(collisionMessage, "scoopix install beta/same", "collision should show the requested replacement");
+    assertIncludes(collisionMessage, "all installed versions", "collision should explain removal scope");
     assertIncludes(
       afterCollision,
       "alpha/same - alpha source [installed: 2.0]",
@@ -4373,10 +4534,50 @@ async function runAutotest(test = "all") {
 
     await testAppLifecycle();
 
+    await testRemoteRustInstall();
     console.log("autotest passed");
   } finally {
     configureScoopixHome(originalHome);
     await Deno.remove(root, { recursive: true }).catch(() => {});
+  }
+}
+
+async function testRemoteRustInstall() {
+  const root = await Deno.makeTempDir({ prefix: "scoopix-remote-rust-" });
+  const originalHome = USER_HOME;
+  let revision = "1.0.0";
+  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () =>
+    new Response(`const VERSION: &str = "${revision}";\nfn main() { println!("{}", VERSION); }`));
+  const url = `http://127.0.0.1:${server.addr.port}/tool.rs`;
+  try {
+    configureScoopixHome(root);
+    let denied = false;
+    try { await installApp(url); } catch (err) {
+      denied = String(err).includes("--approve-rustc-build");
+    }
+    if (!denied) throw new Error("Remote Rust must require approval");
+    await installApp(url, { approveRustcBuild: true, name: "remote-test", as: "remote-alias" });
+    const first = await installedVersion("remote-test");
+    const executable = join(BIN_DIR, Deno.build.os === "windows" ? "remote-alias.exe" : "remote-alias");
+    const before = await captureCommand(executable);
+    assertIncludes(before.stdout, "1.0.0.h", "installed executable must report derived version");
+    await upgradeApp("remote-test", { approveRustcBuild: true });
+    revision = "1.1.0";
+    await upgradeApp("source/remote-test", { approveRustcBuild: true });
+    const after = await captureCommand(executable);
+    if (after.code !== 0) throw new Error(after.stderr);
+    assertIncludes(after.stdout, "1.1.0.h", "upgrade must fetch changed source and preserve alias");
+    if (first === await installedVersion("remote-test")) throw new Error("Upgrade did not change version");
+    await upgradeApp("remote-test", { approveRustcBuild: true });
+    const state = await readAppState("remote-test");
+    if (state?.provenance?.directSourceUrl !== url || !state.provenance.artifactSha256) {
+      throw new Error("Repeated upgrades must retain remote provenance and artifact hash");
+    }
+    console.log("autotest passed: remote-rust");
+  } finally {
+    configureScoopixHome(originalHome);
+    await server.shutdown();
+    await Deno.remove(root, { recursive: true });
   }
 }
 

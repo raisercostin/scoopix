@@ -190,6 +190,27 @@ After uninstalling a command, Bash can keep a stale command-path cache for the c
 hash -r
 ```
 
+### Local Deno Scripts
+
+```bash
+scoopix install agspace.ts
+scoopix install agspace.ts --live # Run the working copy so source edits take effect
+```
+
+Without `--live`, the local entrypoint is copied into the versioned installation and the launcher runs that snapshot. With `--live`, the launcher runs the original file. The command name defaults to the source filename without its extension. Snapshot copying currently covers the entrypoint only, not relative imports or adjacent data files.
+
+### Remote Rust Sources
+
+Install a single-file Rust tool without a bucket entry:
+
+```bash
+scoopix install https://github.com/raisercostin/scripts/blob/main/jbangfix.rs --approve-rustc-build
+jbangfix --version
+scoopix upgrade jbangfix --approve-rustc-build
+```
+
+GitHub blob URLs and `git+<repo-url>#<ref>:<path.rs>` use the Git source pipeline and Git-derived versions. Raw HTTP(S) `.rs` URLs use a cached source snapshot and `<formal-version>.h<source-hash>` versions. Sources must declare `const VERSION: &str = "...";` and compile as a single file with local Rust 2024. Installed ownership is `source/<name>`; the original URL is retained for subsequent upgrades, including when an upgrade finds the same version. Existing command aliases are preserved.
+
 ### Direct Local Rust Installs
 
 Install a local single-file Rust program directly, without adding it to a bucket:
@@ -484,7 +505,7 @@ Remaining work:
 
 * Add a Scoop-style Windows `.exe` shim launcher plus `.shim` metadata for sidecar DLL, cwd, env, and argument handling.
 * Add Docker-backed Rust/source builds behind an explicit `--approve-docker-build` trust gate.
-* Add direct HTTP/Git URL installs for metadata-light single-file sources after direct local installs are solid.
+* Extend direct HTTP/Git URL installs beyond single-file Rust and Deno scripts.
 * Add live source installs that follow a source path or URL and rebuild/delegate when the source changes.
 * Add persisted approval records keyed by source URL, version, commit/hash, and build strategy.
 * Add non-mutating/dry-run output for PATH configuration and removal.
@@ -496,7 +517,7 @@ Remaining work:
 * [ ] Add hash checking support (like Scoop).
 * [ ] Add signature/checksum display in `info` for binary and source installs.
 * [ ] Add `--approve-docker-build` and Docker fallback for Rust/source installs.
-* [ ] Add direct `scoopix install <url>` for simple HTTP/Git/blob source URLs.
+* [x] Add direct Rust `scoopix install <url>` for HTTP/Git/blob source URLs and upgrades by installed name.
 * [ ] Add `scoopix install --live <source>` for live Rust, TypeScript/Deno, Java/JBang, Nu, and similar script/source workflows.
 * [ ] Explore URL-first package conventions so buckets can shrink to catalogs/overrides when upstream carries enough metadata.
 * [ ] Distributed buckets (community buckets).
