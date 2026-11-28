@@ -539,12 +539,13 @@ async function installedAppLines(full: boolean): Promise<string[]> {
     if (!installed) continue;
 
     const found = await findApp(app, { allowInstalledOwnerStub: true });
+    const live = (await readAppState(app))?.provenance?.sourceMode === "live";
     lines.push(
       await formatAppLine(
         found?.bucket ?? "<unknown>",
         app,
         found?.info ?? { version: installed },
-        installed,
+        live ? `${installed}, live` : installed,
         full,
       ),
     );
@@ -2095,7 +2096,12 @@ async function linkAppBinaries(
   await writeAppState(appName, packageId, version, provenance);
   await writeShimState(shimName, packageId, version, shimTarget);
 
-  console.log(`Installed '${packageId}:${version}' -> ${binPath}`);
+  console.log(`Installed '${packageId}:${version}' -> ${binPath}${liveSourceSuffix(provenance)}`);
+}
+
+function liveSourceSuffix(provenance?: Record<string, unknown>): string {
+  if (provenance?.sourceMode !== "live") return "";
+  return provenance.sourceFile ? ` (live: ${provenance.sourceFile})` : " (live)";
 }
 
 async function isAppLinked(appName: string, version: string, binName: string, shimName = appName): Promise<boolean> {
@@ -2287,7 +2293,7 @@ async function installApp(app: string, opts: any = {}) {
 
   if (canUseInstalled && await allDestinationsExist()) {
     const previous = await readAppState(appName);
-    const cachedProvenance = previous?.owner === packageId && previous.version === version
+    let cachedProvenance = previous?.owner === packageId && previous.version === version
       ? previous.provenance
       : installOpts.directSourceUrl ? {
         directSourceUrl: installOpts.directSourceUrl,
@@ -2296,13 +2302,17 @@ async function installApp(app: string, opts: any = {}) {
         sourceSha256: installOpts.remoteSource?.sha256,
         artifactSha256: await sha256File(dest),
       } : undefined;
+    if (cachedProvenance && installOpts.localSource) {
+      // Re-running install with or without --live switches the recorded source mode.
+      cachedProvenance = { ...cachedProvenance, sourceMode: installOpts.localSource.live ? "live" : undefined };
+    }
     if (await isAppLinked(appName, version, binName, shimName)) {
       const shimTarget = join(APPS_DIR, appName, "current", "bin", binName);
       await assertShimAvailable(shimName, join(BIN_DIR, shimName), packageId, version, appName, shimTarget);
       await writeAppState(appName, packageId, version, cachedProvenance);
       await writeShimState(shimName, packageId, version, shimTarget);
       if (!installOpts.suppressOutput) {
-        console.log(`Already installed: ${packageId}:${version}.`);
+        console.log(`Already installed: ${packageId}:${version}.${liveSourceSuffix(cachedProvenance)}`);
         await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
       }
       return;
