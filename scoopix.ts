@@ -279,6 +279,10 @@ async function addBucket(url: string, name?: string) {
   const cfg = await readConfig();
 
   const bucketName = name || url.split("/").pop()?.replace(/\.json$/, "") || "bucket";
+  if (RESERVED_BUCKET_NAMES.includes(bucketName)) {
+    console.error(`Bucket name '${bucketName}' is reserved for direct (bucketless) installs; pass a different name: scoopix bucket add ${url} <name>`);
+    Deno.exit(1);
+  }
   const absPath = url.startsWith("http://") || url.startsWith("https://")
     ? url
     : isAbsolute(url)
@@ -307,6 +311,15 @@ async function readSavedVersions(): Promise<SavedVersionsFile> {
   const parsed = JSON.parse(await Deno.readTextFile(SAVED_VERSIONS_FILE));
   parsed.version ??= 1;
   parsed.apps ??= {};
+  let migrated = false;
+  for (const key of Object.keys(parsed.apps)) {
+    const owner = normalizeOwner(key);
+    if (owner === key) continue;
+    parsed.apps[owner] = [...(parsed.apps[owner] ?? []), ...parsed.apps[key]];
+    delete parsed.apps[key];
+    migrated = true;
+  }
+  if (migrated) await writeSavedVersions(parsed);
   return parsed;
 }
 
@@ -494,6 +507,15 @@ function installedSourceText(provenance?: Record<string, unknown>): string | und
     (git ? (path ? `${git} ${path}` : git) : undefined) ?? text(provenance.url);
 }
 
+/** Source declared by a bucket manifest; used when an older install recorded no provenance. */
+function manifestSourceText(meta?: unknown): string | undefined {
+  const m = meta as { url?: unknown; git?: unknown; path?: unknown } | undefined;
+  const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
+  const git = text(m?.git);
+  const source = git ? (text(m?.path) ? `${git} ${text(m?.path)}` : git) : text(m?.url);
+  return source ? `${source}, from bucket manifest` : undefined;
+}
+
 async function installedLabel(app: string, state: Awaited<ReturnType<typeof readAppState>>): Promise<string | null> {
   const installed = await installedVersion(app);
   if (!installed) return null;
@@ -525,7 +547,8 @@ async function catalogAppLines(full: boolean, query?: string): Promise<string[]>
       // Only the installed owner is marked; dev/rtee being installed does not make main/rtee installed.
       const owned = !state?.owner || state.owner === `${bucket}/${app}`;
       const installed = owned ? await installedLabel(app, state) : null;
-      lines.push(await formatAppLine(bucket, app, meta, installed, full, installed ? installedSourceText(state?.provenance) : undefined));
+      const source = installed ? installedSourceText(state?.provenance) ?? manifestSourceText(meta) : undefined;
+      lines.push(await formatAppLine(bucket, app, meta, installed, full, source));
     }
   }
   // Installed apps whose owner is not a configured bucket (local sources, URLs) are part of "all" too.
@@ -584,7 +607,7 @@ async function installedAppLines(full: boolean): Promise<string[]> {
         found?.info ?? { version: installed },
         (await installedLabel(app, state)) ?? installed,
         full,
-        installedSourceText(state?.provenance),
+        installedSourceText(state?.provenance) ?? manifestSourceText(found?.info),
       ),
     );
   }
@@ -749,13 +772,25 @@ async function findAppMatches(app: string): Promise<{ bucket: string; appName: s
   return matches;
 }
 
+/** Owner prefix for bucketless installs, whether from a local file or a URL. */
+const DIRECT_OWNER = "direct";
+/** Owner prefixes used before `direct`; still accepted and rewritten to `direct/<name>`. */
+const LEGACY_DIRECT_OWNERS = ["local", "source"];
+const RESERVED_BUCKET_NAMES = [DIRECT_OWNER, ...LEGACY_DIRECT_OWNERS];
+
+function normalizeOwner(owner: string): string {
+  const slash = owner.indexOf("/");
+  if (slash < 0 || owner.includes("://")) return owner;
+  return LEGACY_DIRECT_OWNERS.includes(owner.slice(0, slash)) ? `${DIRECT_OWNER}/${owner.slice(slash + 1)}` : owner;
+}
+
 function parseVersionedAppSpec(app: string): { app: string; version?: string } {
   const slash = app.lastIndexOf("/");
   const at = app.lastIndexOf("@");
   if (at > slash) {
-    return { app: app.slice(0, at), version: app.slice(at + 1) };
+    return { app: normalizeOwner(app.slice(0, at)), version: app.slice(at + 1) };
   }
-  return { app };
+  return { app: normalizeOwner(app) };
 }
 
 async function resolveAppMetadata(
@@ -1272,7 +1307,7 @@ async function upgradeDirectLocalSource(app: string, opts: any = {}): Promise<bo
   const appName = parsed.app.includes("/") ? parsed.app.split("/").pop()! : parsed.app;
   const state = await readAppState(appName);
   const provenance = state?.provenance ?? {};
-  if (state?.owner !== `local/${appName}` || provenance.sourceType !== "direct") return null;
+  if (state?.owner !== `${DIRECT_OWNER}/${appName}` || provenance.sourceType !== "direct") return null;
   if (parsed.version || opts.version) {
     throw new Error(`direct local source install '${appName}' cannot be upgraded with an explicit version`);
   }
@@ -1592,7 +1627,7 @@ function directRemoteRustSourceApp(app: string, opts: any = {}) {
   const appName = opts.name ?? appNameFromSourcePath(path);
   assertSafeShimName(appName, "--name");
   return {
-    appName, version: "0.0.0", bucket: "source",
+    appName, version: "0.0.0", bucket: DIRECT_OWNER, directRemote: true,
     info: {
       version: "0.0.0", type: "src" as const, url: app,
       ...(git ?? {}),
@@ -1627,7 +1662,7 @@ async function directLocalRustSourceApp(
   return {
     appName,
     version: "0.0.0",
-    bucket: "local",
+    bucket: DIRECT_OWNER,
     info: {
       version: "0.0.0",
       type: "src",
@@ -2181,7 +2216,7 @@ async function installDenoSource(source: string, opts: any) {
   const sourceFile = remote ? source : await Deno.realPath(source);
   const appName = opts.name ?? appNameFromSourcePath(remote ? new URL(source).pathname : sourceFile);
   assertSafeShimName(appName, "--name");
-  const owner = `local/${appName}`;
+  const owner = `${DIRECT_OWNER}/${appName}`;
   const bytes = remote ? await (async () => {
     const response = await fetch(source);
     if (!response.ok) throw new Error(`Failed to fetch ${source}: HTTP ${response.status}`);
@@ -2248,7 +2283,8 @@ async function installApp(app: string, opts: any = {}) {
   const bucket = resolved.bucket;
   let version = installOpts.resolvedVersion ?? resolved.version;
   let infoObj = installOpts.resolvedInfo ?? resolved.info;
-  if (bucket === "source") installOpts.directSourceUrl = app;
+  const directRemote = Boolean((resolved as { directRemote?: boolean }).directRemote);
+  if (directRemote) installOpts.directSourceUrl = app;
 
   if (requestedVersion && !installOpts.resolvedVersion && !installOpts.resolvedInfo && !(resolved.info.type === "src" && resolved.info.rustc && resolved.info.git)) {
     const appId = `${bucket}/${appName}`;
@@ -2297,7 +2333,7 @@ async function installApp(app: string, opts: any = {}) {
   }
 
   const localSource = infoObj.type === "src" && infoObj.rustc ? await prepareLocalSource(appName, version, infoObj, installOpts) : null;
-  if (bucket === "source" && !sourceGitInfo(infoObj)) {
+  if (directRemote && !sourceGitInfo(infoObj)) {
     const remoteSource = await prepareRemoteRustSnapshot(appName, infoObj);
     version = remoteSource.version;
     infoObj = { ...infoObj, version };
@@ -2470,7 +2506,12 @@ function appStatePath(appName: string): string {
 
 async function readAppState(appName: string): Promise<AppState | null> {
   try {
-    return JSON.parse(await Deno.readTextFile(appStatePath(appName)));
+    const state = JSON.parse(await Deno.readTextFile(appStatePath(appName)));
+    if (typeof state?.owner === "string" && normalizeOwner(state.owner) !== state.owner) {
+      state.owner = normalizeOwner(state.owner);
+      await Deno.writeTextFile(appStatePath(appName), JSON.stringify(state, null, 2) + "\n").catch(() => {});
+    }
+    return state;
   } catch {
     return null;
   }
@@ -2516,7 +2557,7 @@ async function assertAppAvailable(appName: string, requestedOwner: string, versi
       `  ${formatCommand("scoopix", ["uninstall", state.owner])}`,
       `  ${formatCommand("scoopix", args)}`,
       "Uninstall removes all installed versions and owned shims for that package. It leaves the original local source file untouched.",
-      ...(requestedOwner.startsWith("local/") || requestedOwner.startsWith("source/") ? [
+      ...(requestedOwner.startsWith(`${DIRECT_OWNER}/`) ? [
         `To keep both, choose a separate package identity with --name ${appName}-dev and a distinct command with --as ${appName}-dev. --as alone does not change package ownership.`,
       ] : []),
     ].join("\n"));
@@ -2528,9 +2569,18 @@ async function assertAppAvailable(appName: string, requestedOwner: string, versi
   }
 }
 
+async function readShimStateFile(path: string): Promise<ShimState> {
+  const state = JSON.parse(await Deno.readTextFile(path)) as ShimState;
+  if (typeof state?.owner === "string" && normalizeOwner(state.owner) !== state.owner) {
+    state.owner = normalizeOwner(state.owner);
+    await Deno.writeTextFile(path, JSON.stringify(state, null, 2) + "\n").catch(() => {});
+  }
+  return state;
+}
+
 async function readShimState(shimName: string): Promise<ShimState | null> {
   try {
-    return JSON.parse(await Deno.readTextFile(shimStatePath(shimName)));
+    return await readShimStateFile(shimStatePath(shimName));
   } catch {
     return null;
   }
@@ -2542,7 +2592,7 @@ async function ownedShimStates(owner: string): Promise<ShimState[]> {
     for await (const entry of Deno.readDir(SHIMS_STATE_DIR)) {
       if (!entry.isFile || !entry.name.endsWith(".json")) continue;
       try {
-        const state = JSON.parse(await Deno.readTextFile(join(SHIMS_STATE_DIR, entry.name))) as ShimState;
+        const state = await readShimStateFile(join(SHIMS_STATE_DIR, entry.name));
         if (state.owner === owner) states.push(state);
       } catch {
         warn(`Ignoring unreadable shim state '${entry.name}'.`);
@@ -2560,7 +2610,7 @@ async function shimStatesForAppName(appName: string): Promise<ShimState[]> {
     for await (const entry of Deno.readDir(SHIMS_STATE_DIR)) {
       if (!entry.isFile || !entry.name.endsWith(".json")) continue;
       try {
-        const state = JSON.parse(await Deno.readTextFile(join(SHIMS_STATE_DIR, entry.name))) as ShimState;
+        const state = await readShimStateFile(join(SHIMS_STATE_DIR, entry.name));
         if (state.owner.split("/").pop() === appName) states.push(state);
       } catch {
         warn(`Ignoring unreadable shim state '${entry.name}'.`);
@@ -4295,7 +4345,7 @@ async function runAutotest(test = "all") {
       }
 
       status("autotest: uninstall removes stale shim state after app directory is gone");
-      await writeShimState("orphaned-same", "local/orphaned-same", "1.0", join(APPS_DIR, "orphaned-same", "current", "bin", "orphaned-same"));
+      await writeShimState("orphaned-same", "direct/orphaned-same", "1.0", join(APPS_DIR, "orphaned-same", "current", "bin", "orphaned-same"));
       await uninstallApp("orphaned-same");
       if (await readShimState("orphaned-same")) {
         throw new Error("uninstall should remove stale shim state when the target path is already gone");
@@ -4611,7 +4661,7 @@ async function testRemoteRustInstall() {
     assertIncludes(before.stdout, "1.0.0.h", "installed executable must report derived version");
     await upgradeApp("remote-test", { approveRustcBuild: true });
     revision = "1.1.0";
-    await upgradeApp("source/remote-test", { approveRustcBuild: true });
+    await upgradeApp("direct/remote-test", { approveRustcBuild: true });
     const after = await captureCommand(executable);
     if (after.code !== 0) throw new Error(after.stderr);
     assertIncludes(after.stdout, "1.1.0.h", "upgrade must fetch changed source and preserve alias");

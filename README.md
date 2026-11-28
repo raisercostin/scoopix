@@ -190,6 +190,10 @@ After uninstalling a command, Bash can keep a stale command-path cache for the c
 hash -r
 ```
 
+### Direct Installs
+
+Apps installed without a bucket, from a local source file or from a URL, are owned by `direct/<name>`, for example `direct/rbang`. Bucket installs are owned by their bucket, such as `main/sudo`. `scoopix list --full` shows the source file or URL of each installed app. The older owner names `local/<name>` and `source/<name>` are still accepted in commands and are rewritten to `direct/<name>` automatically. The bucket names `direct`, `local`, and `source` are reserved.
+
 ### Local Deno Scripts
 
 ```bash
@@ -209,7 +213,7 @@ jbangfix --version
 scoopix upgrade jbangfix --approve-rustc-build
 ```
 
-GitHub blob URLs and `git+<repo-url>#<ref>:<path.rs>` use the Git source pipeline and Git-derived versions. Raw HTTP(S) `.rs` URLs use a cached source snapshot and `<formal-version>.h<source-hash>` versions. Sources must declare `const VERSION: &str = "...";` and compile as a single file with local Rust 2024. Installed ownership is `source/<name>`; the original URL is retained for subsequent upgrades, including when an upgrade finds the same version. Existing command aliases are preserved.
+GitHub blob URLs and `git+<repo-url>#<ref>:<path.rs>` use the Git source pipeline and Git-derived versions. Raw HTTP(S) `.rs` URLs use a cached source snapshot and `<formal-version>.h<source-hash>` versions. Sources must declare `const VERSION: &str = "...";` and compile as a single file with local Rust 2024. Installed ownership is `direct/<name>`, the same as for local source files; the original URL is retained for subsequent upgrades, including when an upgrade finds the same version. Existing command aliases are preserved.
 
 ### Direct Local Rust Installs
 
