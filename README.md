@@ -501,9 +501,9 @@ Working now:
 * Archive installs can preserve extracted application trees and expose multiple shims, used by the Windows ArangoDB package.
 * Manifest `healthcheck` can verify the installed target after install or upgrade.
 
-## 📝 To-Do
+## 📝 Roadmap and Work Log
 
-Remaining and planned work is tracked as acts in [`.act/acts.md`](.act/acts.md). Run `act list` to see open items.
+All work, both completed and open, is tracked in [`.act/acts.md`](.act/acts.md). Each item ("act") lists its status, and closed acts record what changed and how it was verified. Longer designs live next to it, e.g. [`.act/act42-*.md`](.act/) for live source installs.
 
 ## 🙏 Thanks
 
