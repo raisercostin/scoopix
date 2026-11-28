@@ -1740,7 +1740,9 @@ async function localGitSourceInfo(sourcePath: string) {
   const sourceDir = dirname(sourcePath);
   const root = await gitOutput(["rev-parse", "--show-toplevel"], sourceDir).catch(() => "");
   if (!root) return null;
-  const fullSha = await gitOutput(["rev-parse", "HEAD"], root);
+  // A freshly initialized repo has an unborn HEAD (no commits yet); treat it as a plain file.
+  const fullSha = await gitOutput(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root).catch(() => "");
+  if (!fullSha) return null;
   const shortSha = await gitOutput(["rev-parse", "--short=7", "HEAD"], root);
   const count = await gitOutput(["rev-list", "--count", "HEAD"], root);
   const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%d", "HEAD"], root);
@@ -3415,7 +3417,7 @@ function formatShellInits(suggestions: ShellInitSuggestion[]): string[] {
 function currentShellName(shellArg?: string): string {
   if (shellArg) return shellArg;
   const envShell = Deno.env.get("SHELL");
-  if (envShell) return envShell.split("/").pop() ?? "sh";
+  if (envShell) return shellNameFromPath(envShell);
   if (Deno.build.os === "windows" && Deno.env.get("MSYSTEM")) return "bash";
   const comspec = Deno.env.get("ComSpec") ?? "";
   if (Deno.build.os === "windows" && comspec.toLowerCase().includes("cmd.exe")) return "cmd";
@@ -3467,7 +3469,7 @@ async function initShell(
     // fallback to current shell from $SHELL
     const envShell = Deno.env.get("SHELL");
     if (envShell) {
-      shell = envShell.split("/").pop() ?? "sh";
+      shell = shellNameFromPath(envShell);
       info(`initShell: auto-detected current shell as '${shell}' from SHELL=${envShell}`);
     } else if (Deno.build.os === "windows" && Deno.env.get("MSYSTEM")) {
       shell = "bash";
@@ -3533,7 +3535,7 @@ async function removeShellPath(
   let shell = shellArg;
   if (!shell) {
     const envShell = Deno.env.get("SHELL");
-    if (envShell) shell = envShell.split("/").pop() ?? "sh";
+    if (envShell) shell = shellNameFromPath(envShell);
     else if (Deno.build.os === "windows" && Deno.env.get("MSYSTEM")) shell = "bash";
     else shell = "sh";
   }
@@ -3562,6 +3564,12 @@ async function removeShellPath(
   }
   const updated = contents.replace(block, "\n").replace(SCOOPIX_EXPORT_LINE, "").replace(/\n{3,}/g, "\n\n");
   await Deno.writeTextFile(rcFile, updated);
+function shellNameFromPath(shellPath: string): string {
+  // SHELL may be a POSIX path (/usr/bin/bash) or a Windows path (C:\...\bash.exe).
+  const base = shellPath.split(/[\\/]/).pop() ?? "";
+  return base.replace(/\.exe$/i, "") || "sh";
+}
+
   await chownToSudoUser(rcFile);
   if (!opts.quietChanged) console.log(`Removed Scoopix PATH block from ${rcFile}`);
   return true;
