@@ -43,6 +43,7 @@
 - [ ] `act41` Add opt-in SCOOPIX_XDG=1 layout mapping Scoopix directories to XDG base directories #status/open
 - [ ] `act42` Add live source installs that rebuild Rust and delegate scripts when the source changes #status/open
 - [x] `act43` Show live source mode in install output and list, and switch mode on reinstall #status/closed
+- [x] `act44` Fix list --all to include local installs and mark only the installed owner; make --full show install sources #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -175,3 +176,7 @@
 ### act43
 - 2026-11-28T21:09:51+02 #actor/actor01 created title="Show live source mode in install output and list, and switch mode on reinstall"
 - 2026-11-28T21:09:52+02 #actor/actor01 closed reason="Commit a5afb40. linkAppBinaries and the already-installed path print (live: <source>); list shows ', live' from provenance sourceMode. Reinstalling the same version with or without --live now updates sourceMode instead of keeping stale provenance. Verified in isolated HOME: snapshot install, --live reinstall, list, plain reinstall, list, and fresh --live build."
+
+### act44
+- 2026-11-28T21:17:58+02 #actor/actor01 created title="Fix list --all to include local installs and mark only the installed owner; make --full show install sources"
+- 2026-11-28T21:17:59+02 #actor/actor01 closed reason="Commit 3f320ee. list --all appends installed apps whose owner (local/*, source URL) is not in a bucket and no longer marks main/rtee or dev/sudo installed when dev/rtee or main/sudo own them. --full previously produced identical output; it now appends (source: file|URL|git repo path). Verified on real HOME output; autotest list-semantics and full autotest pass; deno check unchanged at 19 existing errors."
