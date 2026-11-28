@@ -46,6 +46,7 @@
 - [x] `act44` Fix list --all to include local installs and mark only the installed owner; make --full show install sources #status/closed
 - [x] `act45` Rename bucketless install owner from local/source to direct; show bucket manifest source in list --full when provenance is missing #status/closed
 - [x] `act46` Show list --full as aligned blocks with version, flags, description, and source #status/closed
+- [x] `act47` Show list as command, bucket/name:version, and @ [live:]source columns #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -190,3 +191,7 @@
 ### act46
 - 2026-11-28T21:27:54+02 #actor/actor01 created title="Show list --full as aligned blocks with version, flags, description, and source"
 - 2026-11-28T21:27:55+02 #actor/actor01 closed reason="Commit fdd549e. list rows are now gathered as AppListRow and rendered either as the unchanged one-line form or, with --full, as aligned blocks; manifest-derived sources are marked (from bucket manifest) and catalog-only apps show their bucket version flagged available. Installed listing sorted by id. Verified list, list --full, list --all --full on real HOME; full autotest passes; deno check at 18 errors (one fewer than before)."
+
+### act47
+- 2026-11-28T21:31:14+02 #actor/actor01 created title="Show list as command, bucket/name:version, and @ [live:]source columns"
+- 2026-11-28T21:31:14+02 #actor/actor01 closed reason="Commit 59bb13c. Rows render as aligned columns: command names from shim state (extensions stripped, deduped), bucket/name:version, and '@ [live:]source' (bucket manifest fallback marked) or 'available - description' for catalog apps; --full adds description and provides lines. Installed apps sorted by command name. Autotest list assertions updated to the new format; full autotest passes; deno check at 18 existing errors. README documents the format."
