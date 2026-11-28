@@ -472,14 +472,32 @@ async function formatAppLine(
   meta: ScoopixApp,
   installed: string | null,
   full = true,
+  source?: string,
 ): Promise<string> {
-  const appName = full ? `${bucket}/${app}` : `${bucket}/${app}`;
+  const appName = `${bucket}/${app}`;
   const description = meta.description ?? "";
   const provides = meta.provides?.length ? ` (provides: ${meta.provides.join(", ")})` : "";
   const installedText = installed ? ` [installed: ${installed}]` : "";
+  const sourceText = full && source ? ` (source: ${source})` : "";
   return description
-    ? `${appName} - ${description}${provides}${installedText}`
-    : `${appName}${provides}${installedText}`;
+    ? `${appName} - ${description}${provides}${installedText}${sourceText}`
+    : `${appName}${provides}${installedText}${sourceText}`;
+}
+
+/** Where an installed app came from: local source file, source URL, or git repo path. */
+function installedSourceText(provenance?: Record<string, unknown>): string | undefined {
+  if (!provenance) return undefined;
+  const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
+  const git = text(provenance.git);
+  const path = text(provenance.path);
+  return text(provenance.sourceFile) ?? text(provenance.directSourceUrl) ??
+    (git ? (path ? `${git} ${path}` : git) : undefined) ?? text(provenance.url);
+}
+
+async function installedLabel(app: string, state: Awaited<ReturnType<typeof readAppState>>): Promise<string | null> {
+  const installed = await installedVersion(app);
+  if (!installed) return null;
+  return state?.provenance?.sourceMode === "live" ? `${installed}, live` : installed;
 }
 
 function appMatchesQuery(bucket: string, app: string, meta: ScoopixApp, query?: string): boolean {
@@ -498,11 +516,30 @@ function appMatchesQuery(bucket: string, app: string, meta: ScoopixApp, query?: 
 async function catalogAppLines(full: boolean, query?: string): Promise<string[]> {
   const buckets = await loadAllBuckets();
   const lines: string[] = [];
+  const listed = new Set<string>();
   for (const [bucket, manifest] of buckets) {
     for (const [app, meta] of Object.entries(manifest)) {
       if (!appMatchesQuery(bucket, app, meta, query)) continue;
-      const installed = await installedVersion(app);
-      lines.push(await formatAppLine(bucket, app, meta, installed, full));
+      listed.add(`${bucket}/${app}`);
+      const state = await readAppState(app);
+      // Only the installed owner is marked; dev/rtee being installed does not make main/rtee installed.
+      const owned = !state?.owner || state.owner === `${bucket}/${app}`;
+      const installed = owned ? await installedLabel(app, state) : null;
+      lines.push(await formatAppLine(bucket, app, meta, installed, full, installed ? installedSourceText(state?.provenance) : undefined));
+    }
+  }
+  // Installed apps whose owner is not a configured bucket (local sources, URLs) are part of "all" too.
+  if (await pathExistsNoFollow(APPS_DIR)) {
+    for await (const entry of Deno.readDir(APPS_DIR)) {
+      if (!entry.isDirectory) continue;
+      const state = await readAppState(entry.name);
+      if (!state?.owner || listed.has(state.owner)) continue;
+      const [bucket, app] = state.owner.includes("/") ? state.owner.split("/") : ["<unknown>", entry.name];
+      const meta: ScoopixApp = { version: state.version, description: undefined } as ScoopixApp;
+      if (!appMatchesQuery(bucket, app, meta, query)) continue;
+      const installed = await installedLabel(entry.name, state);
+      if (!installed) continue;
+      lines.push(await formatAppLine(bucket, app, meta, installed, full, installedSourceText(state.provenance)));
     }
   }
   return lines;
@@ -539,14 +576,15 @@ async function installedAppLines(full: boolean): Promise<string[]> {
     if (!installed) continue;
 
     const found = await findApp(app, { allowInstalledOwnerStub: true });
-    const live = (await readAppState(app))?.provenance?.sourceMode === "live";
+    const state = await readAppState(app);
     lines.push(
       await formatAppLine(
         found?.bucket ?? "<unknown>",
         app,
         found?.info ?? { version: installed },
-        live ? `${installed}, live` : installed,
+        (await installedLabel(app, state)) ?? installed,
         full,
+        installedSourceText(state?.provenance),
       ),
     );
   }
@@ -5010,8 +5048,8 @@ await new Command()
         for (const b of buckets) console.log(b);
       }),
   )
-  .command("list", "List installed apps; use --all to list bucket catalog apps")
-  .option("--full", "Show full bucket path")
+  .command("list", "List installed apps; use --all to also list bucket catalog apps")
+  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
   .option("--installed", "Show only installed apps; kept for compatibility")
   .option("--all", "Show all available apps from configured buckets")
   .action(async (cliOpts) => {
@@ -5022,7 +5060,7 @@ await new Command()
     await listApps(cliOpts.full ?? false, !cliOpts.all);
   })
   .command("ls", "Alias for list")
-  .option("--full", "Show full bucket path")
+  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
   .option("--installed", "Show only installed apps; kept for compatibility")
   .option("--all", "Show all available apps from configured buckets")
   .action(async (cliOpts) => {
@@ -5033,17 +5071,17 @@ await new Command()
     await listApps(cliOpts.full ?? false, !cliOpts.all);
   })
   .command("search [query:string]", "Search configured bucket catalog apps")
-  .option("--full", "Show full bucket path")
+  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
   .action(async (cliOpts, query) => {
     await listApps(cliOpts.full ?? false, false, query);
   })
   .command("available [query:string]", "List available bucket catalog apps, optionally filtered by query")
-  .option("--full", "Show full bucket path")
+  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
   .action(async (cliOpts, query) => {
     await listApps(cliOpts.full ?? false, false, query);
   })
   .command("installed", "List installed apps")
-  .option("--full", "Show full bucket path")
+  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
   .action(async (cliOpts) => {
     await listApps(cliOpts.full ?? false, true);
   })
