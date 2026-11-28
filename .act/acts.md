@@ -44,6 +44,7 @@
 - [ ] `act42` Add live source installs that rebuild Rust and delegate scripts when the source changes #status/open
 - [x] `act43` Show live source mode in install output and list, and switch mode on reinstall #status/closed
 - [x] `act44` Fix list --all to include local installs and mark only the installed owner; make --full show install sources #status/closed
+- [x] `act45` Rename bucketless install owner from local/source to direct; show bucket manifest source in list --full when provenance is missing #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -180,3 +181,7 @@
 ### act44
 - 2026-11-28T21:17:58+02 #actor/actor01 created title="Fix list --all to include local installs and mark only the installed owner; make --full show install sources"
 - 2026-11-28T21:17:59+02 #actor/actor01 closed reason="Commit 3f320ee. list --all appends installed apps whose owner (local/*, source URL) is not in a bucket and no longer marks main/rtee or dev/sudo installed when dev/rtee or main/sudo own them. --full previously produced identical output; it now appends (source: file|URL|git repo path). Verified on real HOME output; autotest list-semantics and full autotest pass; deno check unchanged at 19 existing errors."
+
+### act45
+- 2026-11-28T21:25:45+02 #actor/actor01 created title="Rename bucketless install owner from local/source to direct; show bucket manifest source in list --full when provenance is missing"
+- 2026-11-28T21:25:46+02 #actor/actor01 closed reason="Commit aec8f78. Owner prefix direct replaces local (files) and source (URLs); remote-vs-local now uses a directRemote flag instead of the bucket name. normalizeOwner maps legacy owners in user specs and rewrites app state, shim state, and saved-versions keys on read, with no separate migrate command. bucket add refuses direct/local/source. list --full shows the manifest url with ', from bucket manifest' when an install has no provenance (main/sudo). Verified in isolated HOME: legacy local/rbang state listed as direct/rbang and rewritten, pin/unpin/uninstall via local/rbang, legacy saved-versions key migrated, reserved bucket name refused. Full autotest passes; deno check unchanged at 19 existing errors."
