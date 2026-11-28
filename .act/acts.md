@@ -27,6 +27,21 @@
 - [x] `act25` Support bucketless remote Rust source URL installs and upgrades #status/closed
 - [x] `act26` Explain install ownership collisions and lock failures with actionable recovery guidance #status/closed
 - [x] `act27` Fix direct local source install from git repo with unborn HEAD and Windows SHELL path detection #status/closed
+- [ ] `act28` Add Scoop-style Windows .exe shim launcher with .shim metadata for sidecar DLLs, cwd, env, and arguments #status/open
+- [ ] `act29` Add Docker-backed Rust/source builds and fallback behind an explicit --approve-docker-build trust gate #status/open
+- [ ] `act30` Extend direct HTTP/Git URL installs beyond single-file Rust and Deno scripts #status/open
+- [ ] `act31` Persist approval records keyed by source URL, version, commit/hash, and build strategy #status/open
+- [ ] `act32` Add dry-run output for PATH configuration and removal #status/open
+- [ ] `act33` Add automated tests for PATH config strategies and Windows registry updates #status/open
+- [ ] `act34` Improve archive auto-detection for tar.gz and zip #status/open
+- [ ] `act35` Add Scoop-style hash checking for downloads #status/open
+- [ ] `act36` Show signature and checksum details in info for binary and source installs #status/open
+- [ ] `act37` Explore URL-first package conventions so buckets shrink to catalogs and overrides #status/open
+- [ ] `act38` Support distributed community buckets #status/open
+- [ ] `act39` Add automated tests and CI integration #status/open
+- [ ] `act40` Add more modern tools for Synology: gdu, bat, iotop, ripgrep, ag, duf, fzf, plocate, zstd #status/open
+- [ ] `act41` Add opt-in SCOOPIX_XDG=1 layout mapping Scoopix directories to XDG base directories #status/open
+- [ ] `act42` Add live source installs that rebuild Rust and delegate scripts when the source changes #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -110,3 +125,48 @@
 ### act27
 - 2026-11-28T21:00:57+02 #actor/actor01 created title="Fix direct local source install from git repo with unborn HEAD and Windows SHELL path detection"
 - 2026-11-28T21:01:02+02 #actor/actor01 closed reason="Commit 12dd0b5. localGitSourceInfo now verifies HEAD^{commit} and falls back to file mtime+hash versioning when a repo has no commits (rbang.rs install failed with 'git rev-parse HEAD ... ambiguous argument'). Added shellNameFromPath so Windows SHELL values (backslash separators, .exe suffix) resolve to bash. Verified install of rbang.rs from an uncommitted repo in isolated HOME; deno check unchanged (existing diagnostics only)."
+
+### act28
+- 2026-11-28T21:07:13+02 #actor/actor01 created title="Add Scoop-style Windows .exe shim launcher with .shim metadata for sidecar DLLs, cwd, env, and arguments"
+
+### act29
+- 2026-11-28T21:07:13+02 #actor/actor01 created title="Add Docker-backed Rust/source builds and fallback behind an explicit --approve-docker-build trust gate"
+
+### act30
+- 2026-11-28T21:07:14+02 #actor/actor01 created title="Extend direct HTTP/Git URL installs beyond single-file Rust and Deno scripts"
+
+### act31
+- 2026-11-28T21:07:14+02 #actor/actor01 created title="Persist approval records keyed by source URL, version, commit/hash, and build strategy"
+
+### act32
+- 2026-11-28T21:07:14+02 #actor/actor01 created title="Add dry-run output for PATH configuration and removal"
+
+### act33
+- 2026-11-28T21:07:15+02 #actor/actor01 created title="Add automated tests for PATH config strategies and Windows registry updates"
+
+### act34
+- 2026-11-28T21:07:15+02 #actor/actor01 created title="Improve archive auto-detection for tar.gz and zip"
+
+### act35
+- 2026-11-28T21:07:15+02 #actor/actor01 created title="Add Scoop-style hash checking for downloads"
+
+### act36
+- 2026-11-28T21:07:15+02 #actor/actor01 created title="Show signature and checksum details in info for binary and source installs"
+
+### act37
+- 2026-11-28T21:07:16+02 #actor/actor01 created title="Explore URL-first package conventions so buckets shrink to catalogs and overrides"
+
+### act38
+- 2026-11-28T21:07:16+02 #actor/actor01 created title="Support distributed community buckets"
+
+### act39
+- 2026-11-28T21:07:16+02 #actor/actor01 created title="Add automated tests and CI integration"
+
+### act40
+- 2026-11-28T21:07:17+02 #actor/actor01 created title="Add more modern tools for Synology: gdu, bat, iotop, ripgrep, ag, duf, fzf, plocate, zstd"
+
+### act41
+- 2026-11-28T21:07:17+02 #actor/actor01 created title="Add opt-in SCOOPIX_XDG=1 layout mapping Scoopix directories to XDG base directories"
+
+### act42
+- 2026-11-28T21:07:28+02 #actor/actor01 created title="Add live source installs that rebuild Rust and delegate scripts when the source changes"

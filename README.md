@@ -250,7 +250,7 @@ scoopix upgrade sudo-dev --approve-rustc-build
 sudo2 --version
 ```
 
-Use `--ignore-build-cache` if you need to rebuild the same source version even when the source hash did not change. In Scoopix, `fetch` refreshes configured bucket metadata, `bucket apply <app> <version>` mutates a local bucket manifest, and `upgrade <name>` makes an installed package current from its known source. Future live installs are planned separately for source paths that should rebuild automatically when the command is run.
+Use `--ignore-build-cache` if you need to rebuild the same source version even when the source hash did not change. In Scoopix, `fetch` refreshes configured bucket metadata, `bucket apply <app> <version>` mutates a local bucket manifest, and `upgrade <name>` makes an installed package current from its known source. Live installs that rebuild automatically when the command is run are tracked in act42.
 
 Use `--live` to mark a direct local source as intentionally followed by path. It records `source mode: live` in provenance; refresh still happens explicitly through `upgrade <name>`:
 
@@ -501,28 +501,9 @@ Working now:
 * Archive installs can preserve extracted application trees and expose multiple shims, used by the Windows ArangoDB package.
 * Manifest `healthcheck` can verify the installed target after install or upgrade.
 
-Remaining work:
-
-* Add a Scoop-style Windows `.exe` shim launcher plus `.shim` metadata for sidecar DLL, cwd, env, and argument handling.
-* Add Docker-backed Rust/source builds behind an explicit `--approve-docker-build` trust gate.
-* Extend direct HTTP/Git URL installs beyond single-file Rust and Deno scripts.
-* Add live source installs that follow a source path or URL and rebuild/delegate when the source changes.
-* Add persisted approval records keyed by source URL, version, commit/hash, and build strategy.
-* Add non-mutating/dry-run output for PATH configuration and removal.
-* Expand automated tests around PATH config strategies and Windows registry updates.
-
 ## 📝 To-Do
 
-* [ ] Improve archive auto-detection (`tar.gz`, `zip`).
-* [ ] Add hash checking support (like Scoop).
-* [ ] Add signature/checksum display in `info` for binary and source installs.
-* [ ] Add `--approve-docker-build` and Docker fallback for Rust/source installs.
-* [x] Add direct Rust `scoopix install <url>` for HTTP/Git/blob source URLs and upgrades by installed name.
-* [ ] Add `scoopix install --live <source>` for live Rust, TypeScript/Deno, Java/JBang, Nu, and similar script/source workflows.
-* [ ] Explore URL-first package conventions so buckets can shrink to catalogs/overrides when upstream carries enough metadata.
-* [ ] Distributed buckets (community buckets).
-* [ ] Tests and CI integration.
-* [ ] More modern tools in synology: gdu, bat, iotop, rg/ripgrep, ag, duf, fzf, plocate, zstd
+Remaining and planned work is tracked as acts in [`.act/acts.md`](.act/acts.md). Run `act list` to see open items.
 
 ## 🙏 Thanks
 
