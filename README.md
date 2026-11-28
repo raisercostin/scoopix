@@ -250,7 +250,7 @@ scoopix upgrade sudo-dev --approve-rustc-build
 sudo2 --version
 ```
 
-Use `--ignore-build-cache` if you need to rebuild the same source version even when the source hash did not change. In Scoopix, `fetch` refreshes configured bucket metadata, `bucket apply <app> <version>` mutates a local bucket manifest, and `upgrade <name>` makes an installed package current from its known source. Live installs that rebuild automatically when the command is run are tracked in act42.
+Use `--ignore-build-cache` if you need to rebuild the same source version even when the source hash did not change. In Scoopix, `fetch` refreshes configured bucket metadata, `bucket apply <app> <version>` mutates a local bucket manifest, and `upgrade <name>` makes an installed package current from its known source. Live installs that rebuild automatically when the command is run are planned in [act42](.act/act42-add-live-source-installs-that-rebuild-rust-and-d.md).
 
 Use `--live` to mark a direct local source as intentionally followed by path. It records `source mode: live` in provenance; refresh still happens explicitly through `upgrade <name>`:
 
