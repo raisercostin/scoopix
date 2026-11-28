@@ -192,7 +192,7 @@ hash -r
 
 ### Direct Installs
 
-Apps installed without a bucket, from a local source file or from a URL, are owned by `direct/<name>`, for example `direct/rbang`. Bucket installs are owned by their bucket, such as `main/sudo`. `scoopix list --full` shows the source file or URL of each installed app. The older owner names `local/<name>` and `source/<name>` are still accepted in commands and are rewritten to `direct/<name>` automatically. The bucket names `direct`, `local`, and `source` are reserved.
+Apps installed without a bucket, from a local source file or from a URL, are owned by `direct/<name>`, for example `direct/rbang`. Bucket installs are owned by their bucket, such as `main/sudo`. `scoopix list` shows the source file or URL of each installed app. The older owner names `local/<name>` and `source/<name>` are still accepted in commands and are rewritten to `direct/<name>` automatically. The bucket names `direct`, `local`, and `source` are reserved.
 
 ### Local Deno Scripts
 
@@ -277,6 +277,16 @@ Use `list` to show installed apps:
 scoopix list
 scoopix installed
 ```
+
+Each line shows the command name, the package as `<bucket>/<name>:<version>`, and where it came from, prefixed with `live:` for live installs:
+
+```text
+rbang   direct/rbang:0.1.0-20261128T185151.h0383176aa940  @ live:D:\work\rbang\rbang.rs
+rteel   direct/rteel:0.1.7-20260824.196.main.g2d47908...  @ D:\work\scripts\rtee.rs
+sudo    main/sudo:0.1.1-20261101.197.main.gfde4da4        @ https://github.com/raisercostin/scripts.git sudo.rs
+```
+
+`list --full` adds each app's description.
 
 Use `list --all`, `search`, or `available` to inspect configured bucket catalog apps:
 

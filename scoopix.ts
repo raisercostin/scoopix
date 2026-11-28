@@ -481,6 +481,8 @@ async function pinnedInstalledVersion(appName: string): Promise<SavedVersion | n
 
 interface AppListRow {
   id: string;
+  /** Command (shim) names exposed on PATH; may differ from the app name via --as or --shim-prefix. */
+  commands?: string[];
   description?: string;
   provides?: string[];
   installed?: string;
@@ -491,36 +493,58 @@ interface AppListRow {
   sourceFromManifest?: boolean;
 }
 
-/** One-line form used by plain `list`; kept stable for scripts and autotests. */
-function formatAppLine(row: AppListRow): string {
-  const provides = row.provides?.length ? ` (provides: ${row.provides.join(", ")})` : "";
-  const installed = row.installed ? ` [installed: ${row.installed}${row.live ? ", live" : ""}]` : "";
-  return row.description ? `${row.id} - ${row.description}${provides}${installed}` : `${row.id}${provides}${installed}`;
+function displayCommandName(shimName: string): string {
+  return shimName.replace(/\.(exe|cmd|bat|ps1)$/i, "");
 }
 
 /**
- * Block form used by `list --full`: an aligned header per app (id, version, flags),
- * then indented description and source lines.
+ * Aligned columns: command names, `<bucket>/<name>:<version>`, then `@ [live:]<source>` for installed
+ * apps or `available - <description>` for catalog apps. `--full` adds indented description and provides.
  */
-function formatAppBlocks(rows: AppListRow[]): string[] {
-  const idWidth = Math.max(...rows.map((row) => row.id.length));
-  const version = (row: AppListRow) => row.installed ?? row.available ?? "-";
-  const versionWidth = Math.max(...rows.map((row) => version(row).length));
-  const indent = " ".repeat(idWidth + 2);
+function renderAppRows(rows: AppListRow[], full: boolean): string[] {
+  if (rows.length === 0) return [];
+  const commands = (row: AppListRow) => row.commands?.length ? row.commands.join(", ") : "-";
+  const pkg = (row: AppListRow) => `${row.id}:${row.installed ?? row.available ?? "?"}`;
+  const commandWidth = Math.max(...rows.map((row) => commands(row).length));
+  const pkgWidth = Math.max(...rows.map((row) => pkg(row).length));
+  const indent = " ".repeat(commandWidth + 2);
   const lines: string[] = [];
   for (const row of rows) {
-    const flags = [row.live ? "live" : "", row.installed ? "" : "available"].filter(Boolean).join(" ");
-    lines.push(`${row.id.padEnd(idWidth)}  ${version(row).padEnd(versionWidth)}  ${flags}`.trimEnd());
-    if (row.description) lines.push(`${indent}${row.description}`);
-    if (row.provides?.length) lines.push(`${indent}provides: ${row.provides.join(", ")}`);
-    if (row.source) lines.push(`${indent}source:   ${row.source}${row.sourceFromManifest ? "  (from bucket manifest)" : ""}`);
+    let tail: string;
+    if (row.installed) {
+      const live = row.live ? "live:" : "";
+      tail = row.source
+        ? `@ ${live}${row.source}${row.sourceFromManifest ? " (bucket manifest)" : ""}`
+        : row.live ? "@ live" : "";
+    } else {
+      tail = row.description ? `available - ${row.description}` : "available";
+    }
+    lines.push(`${commands(row).padEnd(commandWidth)}  ${pkg(row).padEnd(pkgWidth)}  ${tail}`.trimEnd());
+    if (full && row.installed && row.description) lines.push(`${indent}${row.description}`);
+    if (full && row.provides?.length) lines.push(`${indent}provides: ${row.provides.join(", ")}`);
   }
   return lines;
 }
 
-function renderAppRows(rows: AppListRow[], full: boolean): string[] {
-  if (rows.length === 0) return [];
-  return full ? formatAppBlocks(rows) : rows.map(formatAppLine);
+/** Command names per owner, read once from shim state. */
+async function shimNamesByOwner(): Promise<Map<string, string[]>> {
+  const byOwner = new Map<string, string[]>();
+  try {
+    for await (const entry of Deno.readDir(SHIMS_STATE_DIR)) {
+      if (!entry.isFile || !entry.name.endsWith(".json")) continue;
+      try {
+        const state = await readShimStateFile(join(SHIMS_STATE_DIR, entry.name));
+        byOwner.set(state.owner, [...(byOwner.get(state.owner) ?? []), displayCommandName(state.name)]);
+      } catch {
+        // unreadable shim state is reported by the commands that manage shims
+      }
+    }
+  } catch {
+    // no shims yet
+  }
+  // agspace and agspace.cmd are one command for the reader.
+  for (const [owner, names] of byOwner) byOwner.set(owner, [...new Set(names)].sort());
+  return byOwner;
 }
 
 /** Where an installed app came from: local source file, source URL, or git repo path. */
@@ -543,13 +567,20 @@ function manifestSourceText(meta?: unknown): string | undefined {
 
 type InstalledAppState = Awaited<ReturnType<typeof readAppState>>;
 
-async function installedRow(id: string, app: string, meta: ScoopixApp | undefined, state: InstalledAppState): Promise<AppListRow | null> {
+async function installedRow(
+  id: string,
+  app: string,
+  meta: ScoopixApp | undefined,
+  state: InstalledAppState,
+  shims: Map<string, string[]>,
+): Promise<AppListRow | null> {
   const installed = await installedVersion(app);
   if (!installed) return null;
   const recorded = installedSourceText(state?.provenance);
   const declared = recorded ? undefined : manifestSourceText(meta);
   return {
     id,
+    commands: shims.get(state?.owner ?? id) ?? [app],
     description: meta?.description,
     provides: meta?.provides,
     installed,
@@ -576,6 +607,7 @@ async function catalogAppLines(full: boolean, query?: string): Promise<string[]>
   const buckets = await loadAllBuckets();
   const rows: AppListRow[] = [];
   const listed = new Set<string>();
+  const shims = await shimNamesByOwner();
   for (const [bucket, manifest] of buckets) {
     for (const [app, meta] of Object.entries(manifest)) {
       if (!appMatchesQuery(bucket, app, meta, query)) continue;
@@ -584,7 +616,7 @@ async function catalogAppLines(full: boolean, query?: string): Promise<string[]>
       const state = await readAppState(app);
       // Only the installed owner is marked; dev/rtee being installed does not make main/rtee installed.
       const owned = !state?.owner || state.owner === id;
-      const row = owned ? await installedRow(id, app, meta as ScoopixApp, state) : null;
+      const row = owned ? await installedRow(id, app, meta as ScoopixApp, state, shims) : null;
       const appMeta = meta as ScoopixApp;
       rows.push(row ?? { id, description: appMeta.description, provides: appMeta.provides, available: appMeta.version });
     }
@@ -597,7 +629,7 @@ async function catalogAppLines(full: boolean, query?: string): Promise<string[]>
       if (!state?.owner || listed.has(state.owner)) continue;
       const [bucket, app] = state.owner.includes("/") ? state.owner.split("/") : ["<unknown>", entry.name];
       if (!appMatchesQuery(bucket, app, { version: state.version } as ScoopixApp, query)) continue;
-      const row = await installedRow(`${bucket}/${app}`, entry.name, undefined, state);
+      const row = await installedRow(`${bucket}/${app}`, entry.name, undefined, state, shims);
       if (row) rows.push(row);
     }
   }
@@ -628,16 +660,17 @@ async function installedAppLines(full: boolean): Promise<string[]> {
   }
 
   const rows: AppListRow[] = [];
+  const shims = await shimNamesByOwner();
   for await (const entry of Deno.readDir(APPS_DIR)) {
     if (!entry.isDirectory) continue;
     const app = entry.name;
     if (!(await installedVersion(app))) continue;
     const found = await findApp(app, { allowInstalledOwnerStub: true });
     const state = await readAppState(app);
-    const row = await installedRow(`${found?.bucket ?? "<unknown>"}/${app}`, app, found?.info, state);
+    const row = await installedRow(`${found?.bucket ?? "<unknown>"}/${app}`, app, found?.info, state, shims);
     if (row) rows.push(row);
   }
-  rows.sort((a, b) => a.id.localeCompare(b.id));
+  rows.sort((a, b) => (a.commands?.[0] ?? a.id).localeCompare(b.commands?.[0] ?? b.id));
   return renderAppRows(rows, full);
 }
 
@@ -4409,15 +4442,16 @@ async function runAutotest(test = "all") {
       status("autotest: list defaults to installed apps and --all/search use bucket catalog");
       await installApp("alpha/same", { ignoreDownloadCache: true });
       const installed = (await installedAppLines(false)).join("\n");
-      assertIncludes(installed, "alpha/same - alpha source [installed: 1.0]", "installed listing should include installed app");
+      assertIncludes(installed, "alpha/same:1.0", "installed listing should include installed app");
       assertNotIncludes(installed, "alpha/multi", "installed listing should not include uninstalled catalog apps");
 
       const catalog = (await catalogAppLines(false)).join("\n");
-      assertIncludes(catalog, "alpha/multi - alpha duplicate-name candidate", "catalog listing should include available app");
-      assertIncludes(catalog, "duplicate/multi - duplicate duplicate-name candidate", "catalog listing should include duplicate bucket app");
+      assertIncludes(catalog, "alpha/multi:", "catalog listing should include available app");
+      assertIncludes(catalog, "available - alpha duplicate-name candidate", "catalog listing should describe available app");
+      assertIncludes(catalog, "duplicate/multi:", "catalog listing should include duplicate bucket app");
 
       const filtered = (await catalogAppLines(false, "spaced")).join("\n");
-      assertIncludes(filtered, "alpha/spaced - multi-space version source candidate", "search should match app names");
+      assertIncludes(filtered, "alpha/spaced:", "search should match app names");
       assertNotIncludes(filtered, "alpha/multi", "search should filter non-matching apps");
     };
 
@@ -4513,7 +4547,7 @@ async function runAutotest(test = "all") {
 
     status("autotest: installed listing is deduped and source-qualified");
     const installed = (await installedAppLines(false)).join("\n");
-    assertIncludes(installed, "alpha/same - alpha source [installed: 1.0]", "installed listing should show the owner");
+    assertIncludes(installed, "alpha/same:1.0", "installed listing should show the owner");
     assertNotIncludes(installed, "duplicate/same", "installed listing should not repeat duplicate bucket entries");
     const installedLines = installed.split(/\r?\n/).filter((line) => line.includes("/same"));
     if (installedLines.length !== 1) {
@@ -4524,7 +4558,7 @@ async function runAutotest(test = "all") {
     const listInstalled = (await installedAppLines(false)).join("\n");
     assertIncludes(
       listInstalled,
-      "alpha/same - alpha source [installed: 1.0]",
+      "alpha/same:1.0",
       "list --installed should show the owner",
     );
     assertNotIncludes(listInstalled, "duplicate/same", "list --installed should not repeat duplicate bucket entries");
@@ -4613,7 +4647,7 @@ async function runAutotest(test = "all") {
     assertIncludes(collisionMessage, "all installed versions", "collision should explain removal scope");
     assertIncludes(
       afterCollision,
-      "alpha/same - alpha source [installed: 2.0]",
+      "alpha/same:2.0",
       "owner should remain installed after collision",
     );
     assertNotIncludes(afterCollision, "beta/same", "failed collision should not appear installed");
@@ -5126,7 +5160,7 @@ await new Command()
       }),
   )
   .command("list", "List installed apps; use --all to also list bucket catalog apps")
-  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
+  .option("--full", "Also show app descriptions")
   .option("--installed", "Show only installed apps; kept for compatibility")
   .option("--all", "Show all available apps from configured buckets")
   .action(async (cliOpts) => {
@@ -5137,7 +5171,7 @@ await new Command()
     await listApps(cliOpts.full ?? false, !cliOpts.all);
   })
   .command("ls", "Alias for list")
-  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
+  .option("--full", "Also show app descriptions")
   .option("--installed", "Show only installed apps; kept for compatibility")
   .option("--all", "Show all available apps from configured buckets")
   .action(async (cliOpts) => {
@@ -5148,17 +5182,17 @@ await new Command()
     await listApps(cliOpts.full ?? false, !cliOpts.all);
   })
   .command("search [query:string]", "Search configured bucket catalog apps")
-  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
+  .option("--full", "Also show app descriptions")
   .action(async (cliOpts, query) => {
     await listApps(cliOpts.full ?? false, false, query);
   })
   .command("available [query:string]", "List available bucket catalog apps, optionally filtered by query")
-  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
+  .option("--full", "Also show app descriptions")
   .action(async (cliOpts, query) => {
     await listApps(cliOpts.full ?? false, false, query);
   })
   .command("installed", "List installed apps")
-  .option("--full", "Also show where installed apps came from (source file, URL, or git repo)")
+  .option("--full", "Also show app descriptions")
   .action(async (cliOpts) => {
     await listApps(cliOpts.full ?? false, true);
   })
