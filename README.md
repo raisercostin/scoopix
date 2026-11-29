@@ -190,6 +190,8 @@ After uninstalling a command, Bash can keep a stale command-path cache for the c
 hash -r
 ```
 
+`install` also notes other commands with the same name on PATH. If the scoopix one comes first, Bash may still run the other one from its cache until you run `hash -r`. If the other one comes first on PATH, it wins until you move `~/.scoopix/bin` earlier.
+
 ### Direct Installs
 
 Apps installed without a bucket, from a local source file or from a URL, are owned by `direct/<name>`, for example `direct/rbang`. Bucket installs are owned by their bucket, such as `main/sudo`. `scoopix list` shows the source file or URL of each installed app. The older owner names `local/<name>` and `source/<name>` are still accepted in commands and are rewritten to `direct/<name>` automatically. The bucket names `direct`, `local`, and `source` are reserved.

@@ -2508,6 +2508,7 @@ async function installDenoSource(source: string, opts: any) {
   }
   for (const name of names) await linkAppBinaries(owner, appName, version, name, name, provenance);
   await removeObsoleteOwnedShims(owner, new Set(names));
+  if (!opts.suppressOutput) await printShadowedCommandHints(names);
 }
 
 async function installApp(app: string, opts: any = {}) {
@@ -2636,6 +2637,7 @@ async function installApp(app: string, opts: any = {}) {
       if (!installOpts.suppressOutput) {
         console.log(`Already installed: ${packageId}:${version}.${liveSourceSuffix(cachedProvenance)}`);
         await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
+        await printShadowedCommandHints(shimNames);
       }
       return;
     }
@@ -2653,6 +2655,7 @@ async function installApp(app: string, opts: any = {}) {
     if (!installOpts.suppressOutput) {
       console.log(`Relinked existing: ${packageId}:${version}.`);
       await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
+      await printShadowedCommandHints(shimNames);
     }
     return;
   }
@@ -2684,6 +2687,7 @@ async function installApp(app: string, opts: any = {}) {
   await removeObsoleteOwnedShims(packageId, new Set(shimNames));
   if (!installOpts.suppressOutput) {
     await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
+    await printShadowedCommandHints(shimNames);
   }
 
   info(`installApp: completed installation of '${appName}'`);
@@ -2950,6 +2954,42 @@ async function removeOwnedShim(candidate: string, requestedOwner: string | null)
     await removeShimState(shimName);
   }
   return true;
+}
+
+/**
+ * After linking shims, warn about other commands with the same name on PATH: Bash may still run a location it
+ * remembered (fix: hash -r), and a directory earlier on PATH than the scoopix bin wins outright.
+ */
+async function printShadowedCommandHints(shimNames: string[]) {
+  const windows = Deno.build.os === "windows";
+  const norm = (path: string) => (windows ? path.toLowerCase() : path).replace(/[\\/]+$/, "");
+  const dirs = (Deno.env.get("PATH") ?? "").split(windows ? ";" : ":").filter(Boolean);
+  const ownIndex = dirs.findIndex((dir) => norm(dir) === norm(BIN_DIR));
+  const extensions = windows ? ["", ".exe", ".cmd", ".bat", ".ps1"] : [""];
+  const commands = [...new Set(shimNames.map((name) => name.replace(/\.(exe|cmd|bat|ps1)$/i, "")))];
+  let suggestHash = false;
+  for (const command of commands) {
+    for (const [index, dir] of dirs.entries()) {
+      if (norm(dir) === norm(BIN_DIR)) continue;
+      let found: string | undefined;
+      for (const ext of extensions) {
+        const candidate = join(dir, `${command}${ext}`);
+        if (await Deno.stat(candidate).then((info) => info.isFile).catch(() => false)) {
+          found = candidate;
+          break;
+        }
+      }
+      if (!found) continue;
+      if (ownIndex < 0 || index < ownIndex) {
+        console.log(`Note: '${command}' at ${found} comes before ${BIN_DIR} on PATH, so it still runs instead of the scoopix one.`);
+      } else {
+        console.log(`Note: another '${command}' is on PATH at ${found}; the scoopix one comes first.`);
+        suggestHash = true;
+      }
+      break;
+    }
+  }
+  if (suggestHash) console.log("If Bash still runs the other one, clear its command cache with: hash -r");
 }
 
 async function removeObsoleteOwnedShims(owner: string, keepNames: Set<string>) {
