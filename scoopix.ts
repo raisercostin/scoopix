@@ -2565,7 +2565,8 @@ async function installApp(app: string, opts: any = {}) {
   const directRemote = Boolean((resolved as { directRemote?: boolean }).directRemote);
   if (directRemote) installOpts.directSourceUrl = app;
 
-  if (requestedVersion && !installOpts.resolvedVersion && !installOpts.resolvedInfo && !(resolved.info.type === "src" && resolved.info.rustc && resolved.info.git)) {
+  // The manifest's own version needs no versionsFinder lookup (reinstall asks for exactly that version).
+  if (requestedVersion && requestedVersion !== resolved.version && !installOpts.resolvedVersion && !installOpts.resolvedInfo && !(resolved.info.type === "src" && resolved.info.rustc && resolved.info.git)) {
     const appId = `${bucket}/${appName}`;
     const versions = await discoverVersions(appId, resolved.info);
     if (!versions.includes(requestedVersion)) {
