@@ -48,6 +48,7 @@
 - [x] `act46` Show list --full as aligned blocks with version, flags, description, and source #status/closed
 - [x] `act47` Show list as command, bucket/name:version, and @ [live:]source columns #status/closed
 - [x] `act48` Add self-contained MSYS2 rsync+ssh package to the main bucket with a matching RSYNC_RSH default #status/closed
+- [x] `act49` Show PATH shadowing and hash -r hint after install #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -200,3 +201,7 @@
 ### act48
 - 2026-11-29T15:55:23+02 #actor/actor01 created title="Add self-contained MSYS2 rsync+ssh package to the main bucket with a matching RSYNC_RSH default"
 - 2026-11-29T16:11:09+02 #actor/actor01 closed reason="Commit 326088a. main/rsync bundles MSYS2 rsync 3.5.2-2 + openssh 10.6p2-2 + msys2-runtime 3.6.12-1 and 14 library packages (17 pinned sha256 archives, dependency closure from msys.db reduced by walking PE imports of rsync.exe and ssh.exe). Files land in <version>/usr/bin with etc/fstab (/c/ paths, /tmp=usertemp) and etc/nsswitch.conf (db_home: env windows). Launchers rsync/rsync.cmd/ssh-msys/ssh-msys.cmd run the real exe by full path: symlinked exes failed with 0xC0000135 (DLL search uses the link dir) and a launcher next to rsync.exe was shadowed by MSYS exe-suffix lookup. RSYNC_RSH is defaulted to the bundled ssh and passed as --rsh because Git Bash (Git's msys-2.0.dll) does not pass the environment to the MSYS2 build. Verified in isolated HOME: install + healthcheck, Git Bash and PowerShell with Git off PATH, default ssh / own RSYNC_RSH / -e precedence via rsync -vv, local copies with /c/ and relative paths, ssh finds ~/.ssh. Autotest archives covers sha mismatch, keep, files, launchers, env, envArgs; full autotest passes; deno check unchanged at 18. Windows x86_64 only (MSYS2 msys repo)."
+
+### act49
+- 2026-11-29T17:25:53+02 #actor/actor01 created title="Show PATH shadowing and hash -r hint after install"
+- 2026-11-29T17:25:53+02 #actor/actor01 closed reason="Commit df3f5da. printShadowedCommandHints scans PATH (with .exe/.cmd/.bat/.ps1 on Windows) for each linked command, skipping the scoopix bin; prints a hash -r hint when scoopix comes first and a shadowing note when another dir comes first. Wired into fresh install, relink, already-installed, and Deno installs. Verified with scoop shims after and before the scoopix bin on PATH; full autotest passes; deno check unchanged at 18."
