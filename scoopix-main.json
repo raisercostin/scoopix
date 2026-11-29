@@ -515,5 +515,58 @@
         ]
       }
     }
+  },
+  "rsync": {
+    "version": "3.5.2-2",
+    "description": "rsync with a matching ssh (MSYS2 builds, self-contained: own msys-2.0.dll, no Git for Windows needed)",
+    "homepage": "https://rsync.samba.org/",
+    "license": "GPL-3.0-or-later",
+    "notes": "Bundles MSYS2 rsync 3.5.2-2 and openssh 10.6p2-2 on one runtime (msys2-runtime 3.6.12-1). The rsync command defaults RSYNC_RSH to the bundled ssh, so it never pairs with Windows OpenSSH; an explicit --rsh/-e or your own RSYNC_RSH wins. The bundled ssh is exposed as ssh-msys so it does not shadow Windows ssh. MSYS2 publishes these packages for x86_64 only.",
+    "arch": {
+      "windows-x86_64": {
+        "archives": [
+          { "url": "https://mirror.msys2.org/msys/x86_64/rsync-3.5.2-2-x86_64.pkg.tar.zst", "sha256": "e27c183d8af0ed250dc7502ba3b4aebe5c32086c4252fe4f16a4cff328c8e803" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/openssh-10.6p2-2-x86_64.pkg.tar.zst", "sha256": "40d5a4383cd9ae3954edc9d4295feac79d3b8ae852fb96ee07721dc8da742dad" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/msys2-runtime-3.6.12-1-x86_64.pkg.tar.zst", "sha256": "c0dbaa624e29be6d08cf5c65609dca6c749431109e4572bf446a3ca9b4c4fd7c" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/gcc-libs-16.2.0-1-x86_64.pkg.tar.zst", "sha256": "50e1bbbb1b4186ba1ed8c08cdbb5c0a8c2343e4b5747bace24273e26fb148471" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/heimdal-libs-7.8.0-9-x86_64.pkg.tar.zst", "sha256": "3eec1380997532749af3c25e3ae527260fe31319bd0e6841167c0bcca66e5c25" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libiconv-1.19.1-1-x86_64.pkg.tar.zst", "sha256": "74efd2897aab2c68e465c6554e615d40c3c83d2e0a51a87309851030ca794cb9" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libidn2-2.3.8-1-x86_64.pkg.tar.zst", "sha256": "55e0de96b893e9f67f14a4283d411fc2a45d7b59333bc16e2a9b16e5bfc9282f" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libintl-0.22.5-1-x86_64.pkg.tar.zst", "sha256": "336d66b9d95cf9c1804958f8e260762a3e83bf158ed5981f783bc772a31073cf" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/liblz4-1.11.1-1-x86_64.pkg.tar.zst", "sha256": "b35db1392281429746698daaee05934d3eaa437a585f723b1723bca409189742" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libopenssl-4.1.0-1-x86_64.pkg.tar.zst", "sha256": "71f093de4a002913f39783b79d18da33b63ce8baf825434218cc1d8bd40304fb" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libsqlite-3.54.1-1-x86_64.pkg.tar.zst", "sha256": "745dc29666363a9e8b888531418ef0687c6572808ff10d860750121d4a5257c6" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libunistring-1.5-1-x86_64.pkg.tar.zst", "sha256": "34ef3f41d59c0ad06d65976c5b05117e061c6e1c30c860a15c884c8a3910633a" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libxcrypt-4.5.2-1-x86_64.pkg.tar.zst", "sha256": "e63db0aa2b708359e25f61f506e2d2c92c315febf5f88cc9f386e4ec0bdf4fa5" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libxxhash-0.8.4-1-x86_64.pkg.tar.zst", "sha256": "ba784ad117626401cd5d3ec0cf70399f9de72a63755f96c28fa2032303f9c330" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/libzstd-1.6.0-1-x86_64.pkg.tar.zst", "sha256": "a07c65034dccb9a3d6ce86910b540ce90e68c1f4d66a07258ea72b9409b520c6" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/popt-1.19-1-x86_64.pkg.tar.zst", "sha256": "b402bd1d03815c5e28b7ab415d8e20f487eff2460ae0271a99674eeb0d77194f" },
+          { "url": "https://mirror.msys2.org/msys/x86_64/zlib-1.4-1-x86_64.pkg.tar.zst", "sha256": "bafd3abf8b773ec28b6571d465a53a4e7afed4824cc1eec52f3bfbd6fa556ab9" }
+        ],
+        "extract": "tar.zst",
+        "extractRoot": "usr/bin",
+        "keep": ["rsync.exe", "ssh.exe", "msys-*.dll"],
+        "bin": ["rsync.exe", "ssh.exe"],
+        "shims": { "ssh.exe": "ssh-msys" },
+        "env": { "rsync.exe": { "RSYNC_RSH": "{archiveBin}/ssh.exe" } },
+        "envArgs": { "rsync.exe": { "RSYNC_RSH": "--rsh" } },
+        "files": {
+          "etc/fstab": [
+            "# MSYS2 defaults: /c/... drive paths and /tmp as the Windows temp folder, like Git Bash",
+            "none / cygdrive binary,posix=0,noacl,user 0 0",
+            "none /tmp usertemp binary,posix=0,noacl 0 0"
+          ],
+          "etc/nsswitch.conf": [
+            "# Home is $HOME when set, else the Windows profile, so ssh finds ~/.ssh",
+            "db_home: env windows"
+          ]
+        }
+      }
+    },
+    "healthcheck": {
+      "command": "{scoopixHome}/apps/{app}/current/usr/bin/rsync.exe",
+      "args": ["--version"],
+      "match": "rsync  version"
+    }
   }
 }

@@ -408,6 +408,23 @@ This builds the `wg` userspace tool from `wireguard-tools`, builds the Synology 
 
 See [WIREGUARD.md](WIREGUARD.md) for the full Synology install, test, router, client, and permanent-server notes.
 
+### Example: rsync with a matching ssh on Windows
+
+```sh
+scoopix install rsync
+rsync -a --partial /e/data/ user@nas:/volume1/backup/data/
+```
+
+rsync starts ssh as a child process and talks to it over POSIX pipes, so an MSYS2 rsync paired with Windows OpenSSH (`C:\Windows\System32\OpenSSH\ssh.exe`) hangs or reports "connection unexpectedly closed". `main/rsync` installs MSYS2 rsync and MSYS2 ssh together on one runtime:
+
+* Self-contained: the exes and every `msys-*.dll` they need, including its own `msys-2.0.dll`, come from pinned, sha256-checked MSYS2 packages. Git for Windows is not needed.
+* `rsync` uses the bundled ssh by default. Your own `RSYNC_RSH` or an explicit `-e`/`--rsh` still wins, for example `-e "ssh-msys -p 5022"`.
+* The bundled ssh is exposed as `ssh-msys`, so it never shadows Windows `ssh`.
+* `~` is your Windows profile, so ssh finds `~/.ssh`. Use `/c/...` style paths: `C:/...` is read as a remote host named `C`.
+* Windows x86_64 only, because MSYS2 publishes these packages only for x86_64. Linux and Synology already have rsync and ssh (on Synology, use `--rsync-path=/opt/bin/rsync` for the Entware rsync).
+
+The manifest uses the multi-archive fields: `archives` (each `{url, sha256}`), `extract: "tar.zst"`, `extractRoot`, `keep`, `shims`, `env`, `envArgs`, and `files`. Commands get small `sh` and `.cmd` launchers instead of symlinks, because Windows looks for DLLs next to a symlink, not next to its target. `envArgs` passes `RSYNC_RSH` as a leading `--rsh=` argument: an MSYS2 program started from Git Bash runs on a different `msys-2.0.dll` build and does not receive the environment, but it does receive arguments.
+
 ## Install Risk Model
 
 Scoopix treats bucket manifests as executable install intent. A package may download a released binary, compile source locally, build inside Docker, or run delegated commands. These are not simply "safe" or "unsafe" categories; each path has a different trust chain.
@@ -514,6 +531,7 @@ Working now:
 * `info <app>` shows installed provenance such as Git commit, author, committer, signature status, builder, build time, user, and host when available.
 * Archive installs can preserve extracted application trees and expose multiple shims, used by the Windows ArangoDB package.
 * Manifest `healthcheck` can verify the installed target after install or upgrade.
+* Multi-archive packages (`archives` with pinned sha256, in-process `tar.zst`/`tar.gz` extraction, launchers with env defaults) build self-contained bundles such as `main/rsync`, MSYS2 rsync plus ssh for Windows.
 
 ## 📝 Roadmap and Work Log
 

@@ -3,6 +3,9 @@ import { ensureDir } from "https://deno.land/std@0.224.0/fs/ensure_dir.ts";
 import { exists } from "https://deno.land/std@0.224.0/fs/exists.ts";
 import { basename, dirname, extname, isAbsolute, join, relative, toFileUrl } from "https://deno.land/std@0.224.0/path/mod.ts";
 import { Command } from "https://deno.land/x/cliffy@v1.0.0-rc.4/command/mod.ts";
+import { UntarStream } from "jsr:@std/tar@0.1.4/untar-stream";
+import { TarStream } from "jsr:@std/tar@0.1.4/tar-stream";
+import zlib from "node:zlib";
 
 function passwdHome(user: string): string | null {
   if (Deno.build.os === "windows") return null;
@@ -132,9 +135,34 @@ type BucketManifest = {
 
 export type ScoopixBinary = string | string[];
 
-export interface ScoopixArchEntry {
+/** One pinned archive of a multi-archive package; the hash is verified on every install. */
+export interface ScoopixArchive {
   url: string;
-  extract?: "zip" | "tar.gz" | "tgz";
+  sha256: string;
+}
+
+/**
+ * Fields for packages assembled from several archives (for example an MSYS2 runtime bundle).
+ * Files under `extractRoot` matching `keep` are copied to `<version>/<extractRoot>`, keeping the archive layout.
+ * Each `bin` gets launchers in `<version>/bin` named by `shims` (default: the file name without .exe), which run
+ * the real binary by full path so its DLLs load from the bundle. `env` sets defaults only when a variable is unset;
+ * `{archiveBin}` in a value is `<version>/<extractRoot>`. `envArgs` also passes a variable as a leading option
+ * (`RSYNC_RSH` -> `--rsh=<value>`): an MSYS2 binary started from Git Bash runs on a different msys-2.0.dll build
+ * and does not receive the environment, but it does receive arguments; options the user passes later still win.
+ * `files` writes small text files relative to `<version>`.
+ */
+export interface ScoopixArchiveFields {
+  archives?: ScoopixArchive[];
+  keep?: string[];
+  shims?: Record<string, string>;
+  env?: Record<string, Record<string, string>>;
+  envArgs?: Record<string, Record<string, string>>;
+  files?: Record<string, string | string[]>;
+}
+
+export interface ScoopixArchEntry extends ScoopixArchiveFields {
+  url?: string;
+  extract?: "zip" | "tar.gz" | "tgz" | "tar.zst";
   extractRoot?: string;
   bin: ScoopixBinary;
   shim?: string;
@@ -177,7 +205,7 @@ export interface ScoopixSrcVersionDetector {
   replacement?: string;
 }
 
-export interface ScoopixApp {
+export interface ScoopixApp extends ScoopixArchiveFields {
   version: string;
   description?: string;
   provides?: string[];
@@ -192,7 +220,7 @@ export interface ScoopixApp {
   ref?: string;
   path?: string;
   urls?: string[];
-  extract?: "zip" | "tar.gz" | "tgz";
+  extract?: "zip" | "tar.gz" | "tgz" | "tar.zst";
   extractRoot?: string;
   bin?: ScoopixBinary;
   shim?: string;
@@ -1518,7 +1546,7 @@ async function upgradeApps(app?: string, opts: any = {}) {
 async function downloadAndInstall(
   url: string,
   dest: string,
-  extract?: "zip" | "tar.gz" | "tgz",
+  extract?: "zip" | "tar.gz" | "tgz" | "tar.zst",
   bin?: ScoopixBinary,
   opts: {
     keepTemp?: boolean;
@@ -1533,7 +1561,7 @@ async function downloadAndInstall(
 ) {
   const appName = opts.appName ?? basename(dest);
   const versionPart = opts.version ?? basename(dirname(dirname(dest)));
-  const ext = extract === "zip" ? "zip" : "tar.gz";
+  const ext = extract === "zip" ? "zip" : extract === "tar.zst" ? "tar.zst" : "tar.gz";
   const cacheFile = join(CACHE_DIR, `${appName}#${versionPart}.${ext}`);
   const tempDir = join(TEMP_DIR, appName);
 
@@ -1557,7 +1585,13 @@ async function downloadAndInstall(
     await Deno.remove(tempDir, { recursive: true }).catch(() => {});
     await ensureDir(tempDir);
 
-    if (extract === "tar.gz" || extract === "tgz") {
+    if (extract === "tar.zst") {
+      await untarEntries(decompressArchive(await Deno.readFile(cacheFile), url, extract), async (path, data) => {
+        if (path.split("/").includes("..")) return;
+        await ensureDir(dirname(join(tempDir, path)));
+        await Deno.writeFile(join(tempDir, path), data);
+      });
+    } else if (extract === "tar.gz" || extract === "tgz") {
       const cmd = new Deno.Command("tar", {
         args: ["-xzf", normalizeToolPath(cacheFile), "-C", normalizeToolPath(tempDir)],
       });
@@ -1667,7 +1701,7 @@ async function resolveAppInfo(
     },
   };
 
-  if (merged.type !== "src" && merged.type !== "meta" && !merged.url && !merged.commands) {
+  if (merged.type !== "src" && merged.type !== "meta" && !merged.url && !merged.archives && !merged.commands) {
     error(`installApp: no URL or commands found for '${appName}' (host keys=${archLabel})`);
     Deno.exit(1);
   }
@@ -1741,6 +1775,160 @@ async function prepareAppDirectories(appName: string, version: string, binName: 
   await ensureDir(appDir);
   const dest = join(appDir, binName);
   return { appDir, dest };
+}
+
+/** Command name for an archive package binary: its `shims` entry, else the file name without .exe. */
+function archiveCommandName(infoObj: ScoopixApp, binName: string): string {
+  const name = infoObj.shims?.[binName] ?? basename(binName).replace(/\.exe$/i, "");
+  assertSafeShimName(name, "manifest shims");
+  return name;
+}
+
+/** Launcher files for one command: an sh script, plus a .cmd on Windows. */
+function launcherNames(command: string): string[] {
+  return Deno.build.os === "windows" ? [command, `${command}.cmd`] : [command];
+}
+
+/** Names linked into ~/.scoopix/bin for an archive package: the launchers of every binary. */
+function linkedBinNames(infoObj: ScoopixApp, appName: string): string[] {
+  return appBinNames(infoObj.bin, appName).flatMap((bin) => launcherNames(archiveCommandName(infoObj, bin)));
+}
+
+function keepPattern(patterns: string[] | undefined): (name: string) => boolean {
+  if (!patterns?.length) return () => true;
+  const regexes = patterns.map((pattern) =>
+    new RegExp(`^${pattern.split("*").map(escapeRegExp).join("[^/]*")}$`, "i")
+  );
+  return (name) => regexes.some((regex) => regex.test(name));
+}
+
+async function untarEntries(bytes: Uint8Array, onFile: (path: string, data: Uint8Array) => Promise<void>) {
+  for await (const entry of ReadableStream.from([bytes]).pipeThrough(new UntarStream())) {
+    if (!entry.readable) continue;
+    const type = entry.header.typeflag;
+    if (type !== "0" && type !== "\0" && type !== "") {
+      await entry.readable.cancel();
+      continue;
+    }
+    await onFile(entry.path, new Uint8Array(await new Response(entry.readable).arrayBuffer()));
+  }
+}
+
+function decompressArchive(bytes: Uint8Array, url: string, extract?: string): Uint8Array {
+  const kind = extract ?? (/\.tar\.zst$/i.test(url) ? "tar.zst" : /\.(tar\.gz|tgz)$/i.test(url) ? "tar.gz" : "");
+  if (kind === "tar.zst") return new Uint8Array(zlib.zstdDecompressSync(bytes));
+  if (kind === "tar.gz" || kind === "tgz") return new Uint8Array(zlib.gunzipSync(bytes));
+  throw new Error(`archives support tar.zst and tar.gz; cannot extract ${url}`);
+}
+
+function assertSafeEnvDefault(name: string, value: string, appName: string) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`${appName}: invalid env name '${name}' in manifest`);
+  if (/["'%`$\r\n]/.test(value)) throw new Error(`${appName}: env value for ${name} must not contain quotes, %, $, or backticks`);
+}
+
+/**
+ * Writes sh and .cmd launchers that run `target` by full path. A symlink would not do on Windows: the loader
+ * searches DLLs next to the link, not next to the binary. Env defaults apply only when the variable is unset.
+ */
+async function writeLaunchers(
+  binDir: string,
+  command: string,
+  target: string,
+  env: Record<string, string>,
+  envArgs: Record<string, string>,
+  archiveBin: string,
+  appName: string,
+) {
+  const posixTarget = target.replaceAll("\\", "/");
+  const values = Object.entries(env).map(([name, raw]) => {
+    const value = raw.replaceAll("{archiveBin}", archiveBin.replaceAll("\\", "/"));
+    assertSafeEnvDefault(name, value, appName);
+    return [name, value] as const;
+  });
+  const passed = Object.entries(envArgs).map(([name, option]) => {
+    assertSafeEnvDefault(name, "", appName);
+    if (!/^--?[A-Za-z0-9][A-Za-z0-9-]*$/.test(option)) throw new Error(`${appName}: invalid envArgs option '${option}' for ${name}`);
+    return [name, option] as const;
+  });
+  const shArgs = passed.map(([name, option]) => ` "${option}=\${${name}}"`).join("");
+  const cmdArgs = passed.map(([name, option]) => ` "${option}=%${name}%"`).join("");
+  const [shName, cmdName] = launcherNames(command);
+  const sh = [
+    "#!/bin/sh",
+    `# Generated by scoopix for ${appName}: env defaults apply only when the variable is unset.`,
+    ...values.map(([name, value]) => `if [ -z "\${${name}+x}" ]; then ${name}='${value}'; export ${name}; fi`),
+    `exec '${posixTarget}'${shArgs} "$@"`,
+    "",
+  ].join("\n");
+  await Deno.writeTextFile(join(binDir, shName), sh);
+  await Deno.chmod(join(binDir, shName), 0o755).catch(() => {});
+  if (cmdName) {
+    const cmd = [
+      "@echo off",
+      "setlocal",
+      ...values.map(([name, value]) => `if not defined ${name} set "${name}=${value}"`),
+      `"${target}"${cmdArgs} %*`,
+      "exit /b %ERRORLEVEL%",
+      "",
+    ].join("\r\n");
+    await Deno.writeTextFile(join(binDir, cmdName), cmd);
+  }
+}
+
+/** Downloads, verifies, and extracts every pinned archive, then writes config files and launchers. */
+async function installFromArchives(appName: string, version: string, infoObj: ScoopixApp, binDir: string, opts: any) {
+  const archives = infoObj.archives ?? [];
+  const versionDir = dirname(binDir);
+  const root = (infoObj.extractRoot ?? "").replace(/^\/+|\/+$/g, "");
+  if (root.split("/").includes("..")) throw new Error(`${appName}: extractRoot must stay inside the package`);
+  const archiveBin = root ? join(versionDir, ...root.split("/")) : versionDir;
+  await ensureDir(archiveBin);
+  const keep = keepPattern(infoObj.keep);
+  const copied = new Set<string>();
+  for (const archive of archives) {
+    if (!/^[0-9a-f]{64}$/i.test(archive.sha256 ?? "")) throw new Error(`${appName}: archive ${archive.url} needs a sha256`);
+    const cacheFile = join(CACHE_DIR, "archives", basename(new URL(archive.url).pathname));
+    await downloadFile(archive.url, cacheFile, { force: opts.ignoreDownloadCache, label: `${appName} ${version} ${basename(cacheFile)}`, aria2: opts.aria2 });
+    const bytes = await Deno.readFile(cacheFile);
+    const actual = hex(await crypto.subtle.digest("SHA-256", bytes));
+    if (actual !== archive.sha256.toLowerCase()) {
+      await Deno.remove(cacheFile).catch(() => {});
+      throw new Error(`${appName}: sha256 mismatch for ${archive.url}\nexpected ${archive.sha256}\nactual   ${actual}\nThe cached file was removed.`);
+    }
+    status(`[extract] ${basename(cacheFile)}`);
+    await untarEntries(decompressArchive(bytes, archive.url, infoObj.extract), async (path, data) => {
+      const rel = root ? (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null) : path;
+      if (!rel || rel.includes("/") || rel.includes("..") || !keep(rel)) return;
+      await Deno.writeFile(join(archiveBin, rel), data);
+      copied.add(rel);
+    });
+  }
+  for (const [path, content] of Object.entries(infoObj.files ?? {})) {
+    const parts = path.split("/");
+    if (!path || isAbsolute(path) || parts.includes("..") || path.includes("\\")) throw new Error(`${appName}: files path must be relative: ${path}`);
+    await ensureDir(join(versionDir, ...parts.slice(0, -1)));
+    await Deno.writeTextFile(join(versionDir, ...parts), (Array.isArray(content) ? content.join("\n") : content) + "\n");
+  }
+  for (const bin of appBinNames(infoObj.bin, appName)) {
+    if (!copied.has(bin)) throw new Error(`${appName}: archives did not provide ${root ? `${root}/` : ""}${bin}`);
+    await writeLaunchers(
+      binDir,
+      archiveCommandName(infoObj, bin),
+      join(archiveBin, bin),
+      infoObj.env?.[bin] ?? {},
+      infoObj.envArgs?.[bin] ?? {},
+      archiveBin,
+      appName,
+    );
+  }
+  status(`[install] ${copied.size} files from ${archives.length} archives -> ${archiveBin}`);
+  return {
+    sourceType: "archives",
+    url: archives[0]?.url,
+    archives: archives.map(({ url, sha256 }) => ({ url, sha256 })),
+    files: [...copied].sort(),
+    buildTime: new Date().toISOString(),
+  };
 }
 
 async function installFromBinary(infoObj: ScoopixApp, dest: string, opts: any) {
@@ -2411,7 +2599,7 @@ async function installApp(app: string, opts: any = {}) {
   }
 
   const packageId = `${bucket}/${appName}`;
-  const binNames = appBinNames(infoObj.bin, appName);
+  const binNames = infoObj.archives ? linkedBinNames(infoObj, appName) : appBinNames(infoObj.bin, appName);
   const shimNames = resolveShimNames(binNames, infoObj, installOpts, await ownedShimStates(packageId));
   const binName = binNames[0];
   const shimName = shimNames[0];
@@ -2479,6 +2667,8 @@ async function installApp(app: string, opts: any = {}) {
     } else {
       await buildFromSource(appName, infoObj as any, dest, opts);
     }
+  } else if (infoObj.archives) {
+    provenance = await installFromArchives(appName, version, infoObj, appDir, opts);
   } else {
     await installFromBinary(infoObj, dest, { ...opts, appName, version, installRoot: appDir });
   }
@@ -4215,6 +4405,7 @@ function assertNotIncludes(haystack: string, needle: string, message: string) {
 
 const AUTOTESTS = [
   "remote-rust",
+  "archives",
   "locks",
   "install-force",
   "install-alias",
@@ -4233,6 +4424,10 @@ function printAutotests() {
 async function runAutotest(test = "all") {
   if (test === "remote-rust") {
     await testRemoteRustInstall();
+    return;
+  }
+  if (test === "archives") {
+    await testArchivePackage();
     return;
   }
   if (test === "list") {
@@ -4694,10 +4889,79 @@ async function runAutotest(test = "all") {
     await testAppLifecycle();
 
     await testRemoteRustInstall();
+    await testArchivePackage();
     console.log("autotest passed");
   } finally {
     configureScoopixHome(originalHome);
     await Deno.remove(root, { recursive: true }).catch(() => {});
+  }
+}
+
+/** Multi-archive package: sha256 pinning, keep/extractRoot layout, config files, launchers, env and envArgs. */
+async function testArchivePackage() {
+  status("autotest: archives package with pinned hashes, launchers, env defaults, and config files");
+  const root = await Deno.makeTempDir({ prefix: "scoopix-archives-" });
+  const originalHome = USER_HOME;
+  const text = (value: string) => ReadableStream.from([new TextEncoder().encode(value)]);
+  const entry = (path: string, value: string) => ({ type: "file" as const, path, size: value.length, readable: text(value) });
+  const tar = new Uint8Array(await new Response(
+    ReadableStream.from([
+      entry("usr/bin/tool.exe", "tool-binary"),
+      entry("usr/bin/msys-demo-1.dll", "demo-dll"),
+      entry("usr/bin/ignored.txt", "not kept"),
+      entry("usr/share/doc/readme", "outside extractRoot"),
+    ]).pipeThrough(new TarStream()),
+  ).arrayBuffer());
+  const tarGz = new Uint8Array(zlib.gzipSync(tar));
+  const sha256 = hex(await crypto.subtle.digest("SHA-256", tarGz));
+  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () => new Response(tarGz));
+  const url = `http://127.0.0.1:${server.addr.port}/demo-1.0.tar.gz`;
+  const app = (hash: string) => ({
+    version: "1.0",
+    archives: [{ url, sha256: hash }],
+    extractRoot: "usr/bin",
+    keep: ["tool.exe", "msys-*.dll"],
+    bin: ["tool.exe"],
+    shims: { "tool.exe": "tool-x" },
+    env: { "tool.exe": { TOOL_HOME: "{archiveBin}" } },
+    envArgs: { "tool.exe": { TOOL_HOME: "--home" } },
+    files: { "etc/demo.conf": ["line one", "line two"] },
+  });
+  try {
+    configureScoopixHome(root);
+    const bucket = join(root, "archtest.json");
+    await Deno.writeTextFile(bucket, JSON.stringify({ demo: app(sha256), tampered: app("0".repeat(64)) }));
+    await addBucket(bucket, "archtest");
+    await installApp("archtest/demo", { suppressOutput: true });
+
+    const versionDir = join(APPS_DIR, "demo", "1.0");
+    for (const name of ["tool.exe", "msys-demo-1.dll"]) {
+      if (!(await exists(join(versionDir, "usr", "bin", name)))) throw new Error(`archives should keep usr/bin/${name}`);
+    }
+    if (await exists(join(versionDir, "usr", "bin", "ignored.txt"))) throw new Error("archives should skip files not matched by keep");
+    assertIncludes(await Deno.readTextFile(join(versionDir, "etc", "demo.conf")), "line one\nline two", "files should be written relative to the version dir");
+    for (const name of launcherNames("tool-x")) {
+      if (!(await exists(join(BIN_DIR, name)))) throw new Error(`archives should link launcher ${name}`);
+    }
+    const sh = await Deno.readTextFile(join(versionDir, "bin", "tool-x"));
+    assertIncludes(sh, `TOOL_HOME='${join(versionDir, "usr", "bin").replaceAll("\\", "/")}'`, "sh launcher should default env from {archiveBin}");
+    assertIncludes(sh, '"--home=${TOOL_HOME}" "$@"', "sh launcher should pass envArgs before user arguments");
+    if (Deno.build.os === "windows") {
+      assertIncludes(await Deno.readTextFile(join(versionDir, "bin", "tool-x.cmd")), "if not defined TOOL_HOME", "cmd launcher should default env only when unset");
+    }
+    const state = await readAppState("demo");
+    if ((state?.provenance?.archives as { sha256: string }[] | undefined)?.[0]?.sha256 !== sha256) {
+      throw new Error("archives provenance should record each archive hash");
+    }
+
+    let rejected = "";
+    try { await installApp("archtest/tampered", { suppressOutput: true }); } catch (err) { rejected = String(err); }
+    assertIncludes(rejected, "sha256 mismatch", "a wrong pinned hash must stop the install");
+    console.log("autotest passed: archives");
+  } finally {
+    configureScoopixHome(originalHome);
+    await server.shutdown();
+    await Deno.remove(root, { recursive: true });
   }
 }
 
