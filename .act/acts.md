@@ -49,6 +49,7 @@
 - [x] `act47` Show list as command, bucket/name:version, and @ [live:]source columns #status/closed
 - [x] `act48` Add self-contained MSYS2 rsync+ssh package to the main bucket with a matching RSYNC_RSH default #status/closed
 - [x] `act49` Show PATH shadowing and hash -r hint after install #status/closed
+- [x] `act50` Resolve ssh and ssh-msys inside rsync -e to the bundled ssh #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -205,3 +206,7 @@
 ### act49
 - 2026-11-29T17:25:53+02 #actor/actor01 created title="Show PATH shadowing and hash -r hint after install"
 - 2026-11-29T17:25:53+02 #actor/actor01 closed reason="Commit df3f5da. printShadowedCommandHints scans PATH (with .exe/.cmd/.bat/.ps1 on Windows) for each linked command, skipping the scoopix bin; prints a hash -r hint when scoopix comes first and a shadowing note when another dir comes first. Wired into fresh install, relink, already-installed, and Deno installs. Verified with scoop shims after and before the scoopix bin on PATH; full autotest passes; deno check unchanged at 18."
+
+### act50
+- 2026-11-29T17:43:43+02 #actor/actor01 created title="Resolve ssh and ssh-msys inside rsync -e to the bundled ssh"
+- 2026-11-29T17:43:44+02 #actor/actor01 closed reason="Commit 630f91a. rsync -e 'ssh-msys ...' failed (Failed to exec ssh-msys): rsync receives PATH but the bundle was not on it and scoopix ssh-msys is an sh/cmd launcher. Added manifest aliases (ssh-msys.exe copy of ssh.exe) and pathPrepend ({archiveBin} first on PATH in the rsync sh and cmd launchers). Verified fresh install: -e 'ssh -p 5022 -V' and -e 'ssh-msys -p 5022 -V' print the bundled OpenSSH_10.6p2 from Git Bash and from PowerShell with Windows OpenSSH on PATH; the shell's own ssh is unchanged. Archives autotest extended; full autotest passes; deno check unchanged at 18."
