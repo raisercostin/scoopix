@@ -420,7 +420,7 @@ rsync -a --partial /e/data/ user@nas:/volume1/backup/data/
 rsync starts ssh as a child process and talks to it over POSIX pipes, so an MSYS2 rsync paired with Windows OpenSSH (`C:\Windows\System32\OpenSSH\ssh.exe`) hangs or reports "connection unexpectedly closed". `main/rsync` installs MSYS2 rsync and MSYS2 ssh together on one runtime:
 
 * Self-contained: the exes and every `msys-*.dll` they need, including its own `msys-2.0.dll`, come from pinned, sha256-checked MSYS2 packages. Git for Windows is not needed.
-* `rsync` uses the bundled ssh by default. Your own `RSYNC_RSH` or an explicit `-e`/`--rsh` still wins, for example `-e "ssh-msys -p 5022"`.
+* `rsync` uses the bundled ssh by default. Put ports and users in `~/.ssh/config` (`Host nas` / `Port 5022` / `User me`) rather than in `-e`. Your own `RSYNC_RSH` or an explicit `-e`/`--rsh` still wins, but give it the ssh by full path, not `ssh-msys`: rsync runs that command inside the bundle's runtime and cannot start the `ssh-msys` launcher ("Failed to exec ssh-msys").
 * The bundled ssh is exposed as `ssh-msys`, so it never shadows Windows `ssh`.
 * `~` is your Windows profile, so ssh finds `~/.ssh`. Use `/c/...` style paths: `C:/...` is read as a remote host named `C`.
 * Windows x86_64 only, because MSYS2 publishes these packages only for x86_64. Linux and Synology already have rsync and ssh (on Synology, use `--rsync-path=/opt/bin/rsync` for the Entware rsync).
