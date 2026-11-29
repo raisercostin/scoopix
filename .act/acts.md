@@ -50,6 +50,7 @@
 - [x] `act48` Add self-contained MSYS2 rsync+ssh package to the main bucket with a matching RSYNC_RSH default #status/closed
 - [x] `act49` Show PATH shadowing and hash -r hint after install #status/closed
 - [x] `act50` Resolve ssh and ssh-msys inside rsync -e to the bundled ssh #status/closed
+- [x] `act51` Explain in the rsync manifest why it bundles its own ssh, and print manifest notes after install #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -210,3 +211,7 @@
 ### act50
 - 2026-11-29T17:43:43+02 #actor/actor01 created title="Resolve ssh and ssh-msys inside rsync -e to the bundled ssh"
 - 2026-11-29T17:43:44+02 #actor/actor01 closed reason="Commit 630f91a. rsync -e 'ssh-msys ...' failed (Failed to exec ssh-msys): rsync receives PATH but the bundle was not on it and scoopix ssh-msys is an sh/cmd launcher. Added manifest aliases (ssh-msys.exe copy of ssh.exe) and pathPrepend ({archiveBin} first on PATH in the rsync sh and cmd launchers). Verified fresh install: -e 'ssh -p 5022 -V' and -e 'ssh-msys -p 5022 -V' print the bundled OpenSSH_10.6p2 from Git Bash and from PowerShell with Windows OpenSSH on PATH; the shell's own ssh is unchanged. Archives autotest extended; full autotest passes; deno check unchanged at 18."
+
+### act51
+- 2026-11-29T17:45:19+02 #actor/actor01 created title="Explain in the rsync manifest why it bundles its own ssh, and print manifest notes after install"
+- 2026-11-29T17:45:20+02 #actor/actor01 closed reason="Commit 6010b62. rsync notes rewritten as six lines (bundle contents, why rsync needs a same-runtime ssh, default, -e with ssh or ssh-msys, full path needed without the bundle, ssh-msys in any shell and /c/ paths). printPackageNotes shows notes after a fresh install. Verified reinstall output and -e 'ssh-msys -p 5022 -V' -> bundled OpenSSH_10.6p2; full autotest passes; deno check unchanged at 18."
