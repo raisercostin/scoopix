@@ -550,6 +550,8 @@
         "shims": { "ssh.exe": "ssh-msys" },
         "env": { "rsync.exe": { "RSYNC_RSH": "{archiveBin}/ssh.exe" } },
         "envArgs": { "rsync.exe": { "RSYNC_RSH": "--rsh" } },
+        "aliases": { "ssh-msys.exe": "ssh.exe" },
+        "pathPrepend": { "rsync.exe": ["{archiveBin}"] },
         "files": {
           "etc/fstab": [
             "# MSYS2 defaults: /c/... drive paths and /tmp as the Windows temp folder, like Git Bash",
