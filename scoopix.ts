@@ -212,6 +212,8 @@ export interface ScoopixSrcVersionDetector {
 export interface ScoopixApp extends ScoopixArchiveFields {
   version: string;
   description?: string;
+  /** Shown after install, like Scoop notes: usage hints and caveats for the package. */
+  notes?: string | string[];
   provides?: string[];
   homepage?: string;
   license?: string;
@@ -2715,6 +2717,7 @@ async function installApp(app: string, opts: any = {}) {
   await removeObsoleteOwnedShims(packageId, new Set(shimNames));
   if (!installOpts.suppressOutput) {
     await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
+    printPackageNotes(infoObj);
     await printShadowedCommandHints(shimNames);
   }
 
@@ -2988,6 +2991,13 @@ async function removeOwnedShim(candidate: string, requestedOwner: string | null)
  * After linking shims, warn about other commands with the same name on PATH: Bash may still run a location it
  * remembered (fix: hash -r), and a directory earlier on PATH than the scoopix bin wins outright.
  */
+function printPackageNotes(infoObj: ScoopixApp) {
+  const notes = Array.isArray(infoObj.notes) ? infoObj.notes : infoObj.notes ? [infoObj.notes] : [];
+  if (notes.length === 0) return;
+  console.log("Notes:");
+  for (const note of notes) console.log(`  ${note}`);
+}
+
 async function printShadowedCommandHints(shimNames: string[]) {
   const windows = Deno.build.os === "windows";
   const norm = (path: string) => (windows ? path.toLowerCase() : path).replace(/[\\/]+$/, "");

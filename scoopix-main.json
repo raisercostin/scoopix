@@ -521,7 +521,14 @@
     "description": "rsync with a matching ssh (MSYS2 builds, self-contained: own msys-2.0.dll, no Git for Windows needed)",
     "homepage": "https://rsync.samba.org/",
     "license": "GPL-3.0-or-later",
-    "notes": "Bundles MSYS2 rsync 3.5.2-2 and openssh 10.6p2-2 on one runtime (msys2-runtime 3.6.12-1). The rsync command defaults RSYNC_RSH to the bundled ssh, so it never pairs with Windows OpenSSH; an explicit --rsh/-e or your own RSYNC_RSH wins. The bundled ssh is exposed as ssh-msys so it does not shadow Windows ssh. MSYS2 publishes these packages for x86_64 only.",
+    "notes": [
+      "Bundles MSYS2 rsync 3.5.2-2 and openssh 10.6p2-2 on one runtime (msys2-runtime 3.6.12-1), with every DLL they load. Windows x86_64 only (MSYS2 publishes these packages for x86_64 only).",
+      "Why rsync ships its own ssh: rsync starts ssh as a child and talks to it over POSIX pipes. Windows OpenSSH (C:\\Windows\\System32\\OpenSSH\\ssh.exe) uses native pipes, so an MSYS2 rsync paired with it hangs or fails with 'connection unexpectedly closed'. rsync and ssh must come from the same MSYS2 runtime.",
+      "Default: rsync uses the bundled ssh by full path, so plain 'rsync src host:dst' needs no -e. Your own RSYNC_RSH or -e/--rsh still wins.",
+      "Options: write them as usual, -e \"ssh -p 5022\" or -e \"ssh-msys -p 5022\". Inside rsync both names resolve to the bundled ssh because the rsync launcher puts the bundle first on PATH for rsync only. Your shell's own ssh is unchanged.",
+      "Without this bundle (an MSYS2 rsync from elsewhere), rsync looks the ssh name up on PATH and may find Windows OpenSSH, so give the matching MSYS ssh by full path instead, for example -e \"$(cygpath -m ~/.scoopix/apps/rsync/current/usr/bin/ssh-msys.exe) -p 5022\".",
+      "ssh-msys is the bundled ssh as a command in any shell (Git Bash, cmd, PowerShell); it does not shadow Windows ssh. Use /c/... paths with rsync: C:/... is read as a remote host named C."
+    ],
     "arch": {
       "windows-x86_64": {
         "archives": [
