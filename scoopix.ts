@@ -148,7 +148,8 @@ export interface ScoopixArchive {
  * the real binary by full path so its DLLs load from the bundle. `env` sets defaults only when a variable is unset;
  * `{archiveBin}` in a value is `<version>/<extractRoot>`. `envArgs` also passes a variable as a leading option
  * (`RSYNC_RSH` -> `--rsh=<value>`): an MSYS2 binary started from Git Bash runs on a different msys-2.0.dll build
- * and does not receive the environment, but it does receive arguments; options the user passes later still win.
+ * and sees only the environment Git Bash started with, not variables set in the shell, but it does receive
+ * arguments; options the user passes later still win.
  * `files` writes small text files relative to `<version>`. `aliases` copies an extracted binary under another name
  * (`ssh-msys.exe` from `ssh.exe`). `pathPrepend` puts directories first on PATH for one command's launcher only,
  * so a program it starts by name (rsync running `ssh` or `ssh-msys` from `-e`) finds the bundled copy.

@@ -425,7 +425,7 @@ rsync starts ssh as a child process and talks to it over POSIX pipes, so an MSYS
 * `~` is your Windows profile, so ssh finds `~/.ssh`. Use `/c/...` style paths: `C:/...` is read as a remote host named `C`.
 * Windows x86_64 only, because MSYS2 publishes these packages only for x86_64. Linux and Synology already have rsync and ssh (on Synology, use `--rsync-path=/opt/bin/rsync` for the Entware rsync).
 
-The manifest uses the multi-archive fields: `archives` (each `{url, sha256}`), `extract: "tar.zst"`, `extractRoot`, `keep`, `shims`, `env`, `envArgs`, `aliases`, `pathPrepend`, and `files`. Commands get small `sh` and `.cmd` launchers instead of symlinks, because Windows looks for DLLs next to a symlink, not next to its target. `envArgs` passes `RSYNC_RSH` as a leading `--rsh=` argument: an MSYS2 program started from Git Bash runs on a different `msys-2.0.dll` build and does not receive the environment, but it does receive arguments.
+The manifest uses the multi-archive fields: `archives` (each `{url, sha256}`), `extract: "tar.zst"`, `extractRoot`, `keep`, `shims`, `env`, `envArgs`, `aliases`, `pathPrepend`, and `files`. Commands get small `sh` and `.cmd` launchers instead of symlinks, because Windows looks for DLLs next to a symlink, not next to its target. `envArgs` passes `RSYNC_RSH` as a leading `--rsh=` argument: an MSYS2 program started from Git Bash runs on a different `msys-2.0.dll` build, so it sees only the environment Git Bash itself started with, not variables set or exported in the shell, but it does receive arguments.
 
 ## Install Risk Model
 
