@@ -51,6 +51,7 @@
 - [x] `act49` Show PATH shadowing and hash -r hint after install #status/closed
 - [x] `act50` Resolve ssh and ssh-msys inside rsync -e to the bundled ssh #status/closed
 - [x] `act51` Explain in the rsync manifest why it bundles its own ssh, and print manifest notes after install #status/closed
+- [x] `act52` Fix reinstall for packages without versionsFinder #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -215,3 +216,7 @@
 ### act51
 - 2026-11-29T17:45:19+02 #actor/actor01 created title="Explain in the rsync manifest why it bundles its own ssh, and print manifest notes after install"
 - 2026-11-29T17:45:20+02 #actor/actor01 closed reason="Commit 6010b62. rsync notes rewritten as six lines (bundle contents, why rsync needs a same-runtime ssh, default, -e with ssh or ssh-msys, full path needed without the bundle, ssh-msys in any shell and /c/ paths). printPackageNotes shows notes after a fresh install. Verified reinstall output and -e 'ssh-msys -p 5022 -V' -> bundled OpenSSH_10.6p2; full autotest passes; deno check unchanged at 18."
+
+### act52
+- 2026-11-29T17:48:27+02 #actor/actor01 created title="Fix reinstall for packages without versionsFinder"
+- 2026-11-29T17:48:27+02 #actor/actor01 closed reason="Commit 84db224. installApp skips versionsFinder discovery when the requested version equals the manifest version. Verified scoopix reinstall rsync on the real install (main/rsync 3.5.2-2): launchers regenerated with PATH prepend and ssh-msys.exe; -e 'ssh -p 5022 -V' and -e 'ssh-msys -p 5022 -V' print the bundled OpenSSH_10.6p2. Full autotest passes; deno check unchanged at 18."
