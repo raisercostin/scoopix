@@ -43,7 +43,7 @@
     }
   },
   "micro": {
-    "version": "2.0.13",
+    "version": "2.0.15",
     "description": "A terminal-based text editor that feels like a modern IDE",
     "homepage": "https://micro-editor.github.io/",
     "license": "MIT",
@@ -60,28 +60,28 @@
     },
     "arch": {
       "windows-x86_64": {
-        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.13/micro-2.0.13-win64.zip",
+        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-win64.zip",
         "extract": "zip",
-        "bin": "micro-2.0.13/micro.exe",
-        "man": "micro-2.0.13/micro.1"
+        "bin": "micro-2.0.15/micro.exe",
+        "man": "micro-2.0.15/micro.1"
       },
       "x86_64": {
-        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.13/micro-2.0.13-linux64.tar.gz",
+        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-linux64.tar.gz",
         "extract": "tar.gz",
-        "bin": "micro-2.0.13/micro",
-        "man": "micro-2.0.13/micro.1"
+        "bin": "micro-2.0.15/micro",
+        "man": "micro-2.0.15/micro.1"
       },
       "armv7": {
-        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.13/micro-2.0.13-linux-arm.tar.gz",
+        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-linux-arm.tar.gz",
         "extract": "tar.gz",
-        "bin": "micro-2.0.13/micro",
-        "man": "micro-2.0.13/micro.1"
+        "bin": "micro-2.0.15/micro",
+        "man": "micro-2.0.15/micro.1"
       },
       "aarch64": {
-        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.13/micro-2.0.13-linux-arm64.tar.gz",
+        "url": "https://github.com/zyedidia/micro/releases/download/v2.0.15/micro-2.0.15-linux-arm64.tar.gz",
         "extract": "tar.gz",
-        "bin": "micro-2.0.13/micro",
-        "man": "micro-2.0.13/micro.1"
+        "bin": "micro-2.0.15/micro",
+        "man": "micro-2.0.15/micro.1"
       }
     }
   },
