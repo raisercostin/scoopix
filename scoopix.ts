@@ -2597,7 +2597,7 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
 
   await ensureDir(dirname(dest));
   const crateName = safeStateName(appName).replace(/^[^A-Za-z_]/, "_").replace(/[^A-Za-z0-9_]/g, "_");
-  const rustcArgsFor = (extra: string[]) => [sourcePath, "--crate-name", crateName, "-O", ...extra, "-o", dest];
+  const rustcArgsFor = (extra: string[]) => [sourcePath, "--crate-name", crateName, "-O", "-C", "strip=debuginfo", ...extra, "-o", dest];
   let args = rustcArgsFor(infoObj.rustc?.args ?? []);
   try {
     await runCommandWithLogs(rustcPath, args, `rustc build for '${appName}'`, Deno.cwd(), { briefFailure: true });
