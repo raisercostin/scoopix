@@ -64,6 +64,7 @@
     - [x] `act63` rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths #status/closed
 - [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
 - [x] `act62` ~~Recommended plan (2026-11-30)~~ ## #status/deleted
+- [x] `act65` Autoupdate commits use Conventional Commits: chore(<app>): update to <version> #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -288,6 +289,10 @@
 ### act64
 - 2026-11-30T20:27:23+02 #actor/actor01 created title="Live installs of rbang scripts run rbang run <source> (edit and run without upgrade)"
 - 2026-11-30T20:27:23+02 #actor/actor01 moved parent="act59"
+
+### act65
+- 2026-11-30T21:07:15+02 #actor/actor01 created title="Autoupdate commits use Conventional Commits: chore(<app>): update to <version>"
+- 2026-11-30T21:07:15+02 #actor/actor01 closed reason="bucketAutoupdate commits chore(<app>): update to <version>; autotest asserts it; README updated"
 
 ## Graph
 
