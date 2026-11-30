@@ -142,6 +142,41 @@
       }
     }
   },
+  "rbang": {
+    "version": "0.1.0",
+    "description": "jbang for Rust: run Rust scripts with crate dependencies declared in //DEPS comments; scoopix builds rbang scripts with it",
+    "homepage": "https://github.com/raisercostin/rbang",
+    "license": "MIT",
+    "type": "src",
+    "url": "https://github.com/raisercostin/rbang/blob/main/rbang.rs",
+    "versionsFinder": {
+      "type": "git-log"
+    },
+    "srcVersionDetector": {
+      "type": "regex",
+      "pattern": "const VERSION: &str = \"([^\"]+)\";"
+    },
+    "rustc": {},
+    "healthcheck": {
+      "command": "{target}",
+      "args": ["--version"],
+      "match": "rbang {version}"
+    },
+    "arch": {
+      "windows-x86_64": {
+        "bin": "rbang.exe"
+      },
+      "x86_64": {
+        "bin": "rbang"
+      },
+      "aarch64": {
+        "bin": "rbang"
+      },
+      "armv7": {
+        "bin": "rbang"
+      }
+    }
+  },
   "rtee": {
     "version": "0.1.0",
     "description": "Run a command while teeing stdin/stdout/stderr to a structured markdown log",

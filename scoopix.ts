@@ -2598,17 +2598,101 @@ async function applySourceReplacements(sourcePath: string, appName: string, vers
   return buildSource;
 }
 
+/**
+ * rbang scripts declare crates (`//DEPS`) or extra inputs (`//SOURCES`, `//FILES`, `//COMPILE_OPTIONS`) in
+ * jbang-style headers, column 0 in the leading comment block, or start with `#!/usr/bin/env rbang`. Plain rustc
+ * can't build them, so they are built through rbang (cargo).
+ */
+function isRbangScript(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  if (/^#!.*\brbang\b/.test(lines[0] ?? "")) return true;
+  for (const line of lines) {
+    if (line.trim() === "") continue;
+    if (!line.startsWith("//") && !line.startsWith("#!")) break;
+    if (/^\/\/(DEPS|SOURCES|FILES|COMPILE_OPTIONS)\b/.test(line)) return true;
+  }
+  return false;
+}
+
+/** Finds rbang and asks it for the script's version and inputs (`rbang info tools`). */
+async function rbangInfo(source: string): Promise<{ rbangPath: string; version: string; inputs: string[] }> {
+  const rbangPath = await commandPath("rbang");
+  if (!rbangPath) {
+    throw new Error(
+      `${basename(source)} is an rbang script: it declares crates or other inputs (//DEPS, //SOURCES, //FILES), ` +
+        `so it is built with rbang, which is not installed.\n` +
+        `Install rbang, then rerun this install:\n  scoopix install main/rbang --approve-rustc-build`,
+    );
+  }
+  const result = await captureCommand(rbangPath, ["info", "tools", source]);
+  if (result.code !== 0) throw new Error(`rbang info tools failed for ${source}:\n${result.stderr.trim() || result.stdout.trim()}`);
+  const parsed = JSON.parse(result.stdout);
+  if (typeof parsed.version !== "string" || !parsed.version) {
+    throw new Error(`rbang at ${rbangPath} is too old to report script versions; upgrade it: scoopix upgrade rbang --approve-rustc-build`);
+  }
+  return { rbangPath, version: parsed.version, inputs: Array.isArray(parsed.inputs) ? parsed.inputs : [] };
+}
+
+/**
+ * Builds an rbang script: `RBANG_BUILDER=scoopix rbang export exe -O <dest> <source>`. rbang resolves the crates
+ * through cargo and stamps SCRIPT_VERSION as `<version>+scoopix`; `export exe` copies the binary once, so a later
+ * `rbang` run never rewrites this version folder. Local sources build from the real file (so //SOURCES, //FILES and
+ * git details resolve); remote and git sources from the downloaded snapshot.
+ */
+async function buildRustWithRbang(appName: string, version: string, infoObj: ScoopixApp, dest: string, opts: any, snapshot: string) {
+  const source = opts.localSource?.livePath ?? snapshot;
+  const rbang = opts.rbang ?? await rbangInfo(source);
+  if (!opts.localSource && rbang.inputs.length > 1) {
+    throw new Error(`${appName}: remote rbang scripts with //SOURCES or //FILES aren't supported yet (only the main file is downloaded)`);
+  }
+  status(`[build] ${appName}: rbang script, building with rbang (cargo). The first build compiles its crates and can take minutes.`);
+  status(`[build] building with --approve-rustc-build also downloads crates from crates.io and runs their build scripts.`);
+  await ensureDir(dirname(dest));
+  const args = ["export", "exe", "-O", dest, source];
+  const previous = Deno.env.get("RBANG_BUILDER");
+  Deno.env.set("RBANG_BUILDER", "scoopix");
+  try {
+    await runCommandWithLogs(rbang.rbangPath, args, `rbang build for '${appName}'`, Deno.cwd(), { briefFailure: true });
+  } finally {
+    if (previous === undefined) Deno.env.delete("RBANG_BUILDER");
+    else Deno.env.set("RBANG_BUILDER", previous);
+  }
+  await Deno.chmod(dest, 0o755).catch(() => {});
+  const rbangVersion = await captureCommand(rbang.rbangPath, ["--version"]);
+  const buildInfo = await buildSourcePlaceholders(appName, version, infoObj, opts.git ?? {});
+  const sourceInfo = sourceGitInfo(infoObj);
+  return {
+    sourceType: opts.localSource ? "direct" : opts.git ? "git" : "url",
+    sourceMode: opts.localSource?.live ? "live" : undefined,
+    url: infoObj.url,
+    sourceFile: opts.localSource?.livePath,
+    cachedSource: opts.localSource?.snapshotPath,
+    sourceSha256: opts.localSource?.sha256 ?? opts.remoteSource?.sha256,
+    directSourceUrl: opts.directSourceUrl,
+    git: sourceInfo?.git ?? opts.git?.gitRoot,
+    ref: sourceInfo?.ref ?? opts.git?.ref,
+    path: sourceInfo?.path ?? opts.git?.path,
+    commit: opts.git?.fullSha,
+    shortCommit: opts.git?.shortSha,
+    commitCount: opts.git?.count,
+    commitDate: opts.git?.isoDate,
+    formalVersion: opts.localSource?.formalVersion ?? opts.git?.formalVersion,
+    derivedVersion: version,
+    buildTime: buildInfo.buildTime,
+    buildUser: buildInfo.buildUser,
+    buildHost: buildInfo.buildHost,
+    builder: "rbang",
+    rbang: rbangVersion.code === 0 ? rbangVersion.stdout.trim() : rbang.rbangPath,
+    rbangArgs: args,
+    inputs: rbang.inputs,
+  };
+}
+
 async function buildRustWithLocalRustc(appName: string, version: string, infoObj: ScoopixApp, dest: string, opts: any) {
   if (!opts.approveRustcBuild) {
     throw rustcBuildApprovalError(appName, infoObj, opts.requestedApp);
   }
   if (!infoObj.url && !opts.sourcePath) throw new Error(`Rust package '${appName}' requires a source URL or git source`);
-  const rustcPath = await commandPath("rustc");
-  if (!rustcPath) {
-    throw new Error(
-      `rustc not found on PATH. Install Rust locally and rerun with --approve-rustc-build; Docker fallback will be a separate --approve-docker-build path.`,
-    );
-  }
 
   await ensureDir(CACHE_DIR);
   let sourcePath = opts.sourcePath as string | undefined;
@@ -2622,6 +2706,15 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
     } else {
       info(`buildRustWithLocalRustc: using cached source ${sourcePath}`);
     }
+  }
+  if (opts.rbang || isRbangScript(await Deno.readTextFile(sourcePath))) {
+    return await buildRustWithRbang(appName, version, infoObj, dest, opts, sourcePath);
+  }
+  const rustcPath = await commandPath("rustc");
+  if (!rustcPath) {
+    throw new Error(
+      `rustc not found on PATH. Install Rust locally and rerun with --approve-rustc-build; Docker fallback will be a separate --approve-docker-build path.`,
+    );
   }
   sourcePath = await applySourceReplacements(sourcePath, appName, version, infoObj, opts.git ?? {});
 
@@ -2939,6 +3032,10 @@ async function installApp(app: string, opts: any = {}) {
   }
 
   const localSource = infoObj.type === "src" && infoObj.rustc ? await prepareLocalSource(appName, version, infoObj, installOpts) : null;
+  if (localSource && isRbangScript(await Deno.readTextFile(localSource.local.livePath))) {
+    installOpts.rbang = await rbangInfo(localSource.local.livePath);
+    localSource.version = installOpts.rbang.version;
+  }
   if (directRemote && !sourceGitInfo(infoObj)) {
     const remoteSource = await prepareRemoteRustSnapshot(appName, infoObj);
     version = remoteSource.version;
@@ -4812,6 +4909,7 @@ const AUTOTESTS = [
   "remote-rust",
   "archives",
   "bucket-autoupdate",
+  "rbang-detect",
   "locks",
   "install-force",
   "install-alias",
@@ -4834,6 +4932,10 @@ async function runAutotest(test = "all") {
   }
   if (test === "archives") {
     await testArchivePackage();
+    return;
+  }
+  if (test === "rbang-detect") {
+    testRbangDetect();
     return;
   }
   if (test === "bucket-autoupdate") {
@@ -5301,11 +5403,30 @@ async function runAutotest(test = "all") {
     await testRemoteRustInstall();
     await testArchivePackage();
     await testBucketAutoupdate();
+    testRbangDetect();
     console.log("autotest passed");
   } finally {
     configureScoopixHome(originalHome);
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }
+}
+
+/** rbang scripts (crates or extra inputs in the header) take the rbang route; plain Rust keeps rustc. */
+function testRbangDetect() {
+  const cases: [string[], boolean][] = [
+    [["//DEPS anyhow:1", "fn main() {}"], true],
+    [["//DESCRIPTION x", "//DEPS serde:1:derive", "", "//! doc", "fn main() {}"], true],
+    [["#!/usr/bin/env rbang", "fn main() {}"], true],
+    [["//SOURCES helper.rs", "mod helper;", "fn main() {}"], true],
+    [["//! plain doc", 'const VERSION: &str = "1.0";', "fn main() {}"], false],
+    [["fn main() {}", "//DEPS after-code:1"], false],
+    [["// DEPS with a space is a comment", "fn main() {}"], false],
+  ];
+  for (const [lines, expected] of cases) {
+    const text = lines.join("\n") + "\n";
+    if (isRbangScript(text) !== expected) throw new Error(`isRbangScript should be ${expected} for ${JSON.stringify(text)}`);
+  }
+  console.log("autotest passed: rbang-detect");
 }
 
 /** bucket autoupdate: newest version applied in place (formatting kept), pinned hash refreshed, one git commit. */

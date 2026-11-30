@@ -269,6 +269,23 @@ scoopix install --live ../scripts/rtee.rs --name rteel --as rteel --approve-rust
 scoopix upgrade rteel --approve-rustc-build
 ```
 
+### rbang scripts (Rust scripts with crate dependencies)
+
+A Rust script that declares crates or extra inputs in [rbang](https://github.com/raisercostin/rbang) headers (`//DEPS`, `//SOURCES`, `//FILES`, `//COMPILE_OPTIONS`, column 0 in the leading comment block) or starts with `#!/usr/bin/env rbang` is an rbang script. Plain `rustc` can't build it, so Scoopix builds it with rbang (Cargo). Otherwise it installs exactly like any other Rust script: the same `--approve-rustc-build`, `--name`, `--live`, `upgrade` and version folders.
+
+```bash
+scoopix install main/rbang --approve-rustc-build              # once; rbang itself is a plain Rust script
+scoopix install ./ownurls.rs --approve-rustc-build            # //DEPS anyhow:1 serde:1:derive clap:4:derive ...
+ownurls --version                                             # 0.1.0-20261130T164222.25.main.g0660e77.h50f3f99f98d5+scoopix
+```
+
+- If rbang isn't installed, the install stops and names the command above.
+- The version comes from `rbang info tools`, so it covers every input (script, `//SOURCES`, `//FILES`). For a single-file script it's the same version Scoopix computes for plain Rust scripts.
+- The build is `RBANG_BUILDER=scoopix rbang export exe -O <apps>/<name>/<version>/bin/<name>.exe <source>`. Local scripts build from the real file, so `//SOURCES`, `//FILES` and git details resolve. The exe is a copy that rbang doesn't track, so running the script with `rbang` later never rewrites the installed version.
+- The first build compiles the script's crates and can take minutes; rbang's cache makes later builds fast and shares them with your own `rbang script.rs` runs.
+- `--approve-rustc-build` also covers downloading crates from crates.io and running their build scripts.
+- Remote rbang scripts are built from the downloaded file; ones that declare `//SOURCES` or `//FILES` are refused, since only the main file is downloaded.
+
 ### Upgrade and version selection
 
 Scoopix separates three responsibilities:
