@@ -58,6 +58,7 @@
 - [x] `act56` Include commit time in git-derived versions, same as rbang #status/closed
 - [x] `act57` Version timestamps in UTC, mtime for uncommitted edits, builder id in SCRIPT_VERSION #status/closed
 - [x] `act58` Pass commit, repo, source and build details to Rust builds #status/closed
+- [ ] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -255,6 +256,9 @@
 ### act58
 - 2026-11-30T20:01:04+02 #actor/actor01 created title="Pass commit, repo, source and build details to Rust builds"
 - 2026-11-30T20:01:05+02 #actor/actor01 closed reason="buildRustWithLocalRustc sets SCRIPT_COMMIT_*, SCRIPT_REPO, SCRIPT_SOURCE, SCRIPT_BUILD_* and restores the environment after; commit body and origin remote read in git info; rbang --about via scoopix matches rbang builds; full autotest passes"
+
+### act59
+- 2026-11-30T20:11:44+02 #actor/actor01 created title="Install Rust scripts with //DEPS (rbang scripts) by building them with cargo"
 
 ## Graph
 
