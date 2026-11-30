@@ -2364,6 +2364,7 @@ async function prepareGitSource(appName: string, declaredVersion: string, infoOb
   const date = await gitCommitUtc("HEAD", repoDir);
   const isoDate = await gitOutput(["show", "-s", "--format=%cI", "HEAD"], repoDir);
   const subject = await gitOutput(["show", "-s", "--format=%s", "HEAD"], repoDir);
+  const body = await gitOutput(["show", "-s", "--format=%b", "HEAD"], repoDir).catch(() => "");
   const authorName = await gitOutput(["show", "-s", "--format=%an", "HEAD"], repoDir);
   const authorEmail = await gitOutput(["show", "-s", "--format=%ae", "HEAD"], repoDir);
   const committerName = await gitOutput(["show", "-s", "--format=%cn", "HEAD"], repoDir);
@@ -2377,7 +2378,7 @@ async function prepareGitSource(appName: string, declaredVersion: string, infoOb
   return {
     sourcePath,
     version,
-    git: { ref, fullSha, shortSha, count, date, isoDate, subject, authorName, authorEmail, committerName, committerEmail, signatureStatus, signatureKey, formalVersion, manifestVersion: declaredVersion },
+    git: { ref, fullSha, shortSha, count, date, isoDate, subject, body, authorName, authorEmail, committerName, committerEmail, signatureStatus, signatureKey, formalVersion, manifestVersion: declaredVersion },
   };
 }
 
@@ -2399,6 +2400,11 @@ function gitShaFromDerivedVersion(version: string): string | null {
 
 function gitDerivedVersion(declaredVersion: string, date: string, count: string, ref: string, shortSha: string): string {
   return `${declaredVersion}-${date}.${count}.${safeVersionPart(ref)}.g${shortSha}`;
+}
+
+/** `https://user:token@host/x.git` -> `https://host/x.git`, so a token never ends up inside a binary. */
+function stripUrlCredentials(url: string): string {
+  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1");
 }
 
 /** Commit time of `rev` as UTC `YYYYMMDDTHHmmss`, the same form as file mtimes in versions. */
@@ -2430,9 +2436,11 @@ async function localGitSourceInfo(sourcePath: string) {
   const committerName = await gitOutput(["show", "-s", "--format=%cn", "HEAD"], root);
   const committerEmail = await gitOutput(["show", "-s", "--format=%ce", "HEAD"], root);
   const subject = await gitOutput(["show", "-s", "--format=%s", "HEAD"], root);
+  const body = await gitOutput(["show", "-s", "--format=%b", "HEAD"], root).catch(() => "");
+  const remote = await gitOutput(["config", "--get", "remote.origin.url"], root).catch(() => "");
   const signatureStatus = await gitOutput(["show", "-s", "--format=%G?", "HEAD"], root).catch(() => "unknown");
   const signatureKey = await gitOutput(["show", "-s", "--format=%GK", "HEAD"], root).catch(() => "");
-  return { gitRoot: root, ref, path, fullSha, shortSha, count, date, isoDate, authorName, authorEmail, committerName, committerEmail, subject, signatureStatus, signatureKey };
+  return { gitRoot: root, ref, path, fullSha, shortSha, count, date, isoDate, authorName, authorEmail, committerName, committerEmail, subject, body, remote, signatureStatus, signatureKey };
 }
 
 function escapeRegExp(value: string): string {
@@ -2607,9 +2615,23 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
   const crateName = safeStateName(appName).replace(/^[^A-Za-z_]/, "_").replace(/[^A-Za-z0-9_]/g, "_");
   const rustcArgsFor = (extra: string[]) => [sourcePath, "--crate-name", crateName, "-O", "-C", "strip=debuginfo", ...extra, "-o", dest];
   let args = rustcArgsFor(infoObj.rustc?.args ?? []);
-  // Read by programs with option_env!("SCRIPT_VERSION"); `+scoopix` is SemVer build metadata naming the builder.
-  const previousScriptVersion = Deno.env.get("SCRIPT_VERSION");
-  Deno.env.set("SCRIPT_VERSION", `${version}+scoopix`);
+  // Read by programs with option_env!(...), the same variables rbang passes: the version with the builder as
+  // SemVer build metadata, the commit it was built from, and who built it where. Unknown values are empty.
+  const git = opts.git ?? {};
+  const buildVars: Record<string, string> = {
+    SCRIPT_VERSION: `${version}+scoopix`,
+    SCRIPT_REPO: stripUrlCredentials(git.remote || git.gitRoot || sourceGitInfo(infoObj)?.git || "").replaceAll("\\", "/"),
+    SCRIPT_SOURCE: (opts.localSource?.livePath ?? opts.directSourceUrl ?? infoObj.url ?? "").replaceAll("\\", "/"),
+    SCRIPT_COMMIT_TIME: git.isoDate ?? "",
+    SCRIPT_COMMIT_AUTHOR: git.authorName ? `${git.authorName} <${git.authorEmail ?? ""}>` : "",
+    SCRIPT_COMMIT_SUBJECT: git.subject ?? "",
+    SCRIPT_COMMIT_BODY: git.body ?? "",
+    SCRIPT_BUILD_USER: [Deno.env.get("USER") ?? Deno.env.get("USERNAME") ?? "", Deno.hostname()].filter(Boolean).join("@"),
+    SCRIPT_BUILD_OS: `${Deno.build.os} ${Deno.build.arch}`,
+    SCRIPT_BUILD_TIME: compactUtcDateTime(new Date()),
+  };
+  const previousBuildVars = Object.fromEntries(Object.keys(buildVars).map((name) => [name, Deno.env.get(name)]));
+  for (const [name, value] of Object.entries(buildVars)) Deno.env.set(name, value);
   try {
     await runCommandWithLogs(rustcPath, args, `rustc build for '${appName}'`, Deno.cwd(), { briefFailure: true });
   } catch (preferredError) {
@@ -2623,8 +2645,10 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
       throw preferredError;
     }
   } finally {
-    if (previousScriptVersion === undefined) Deno.env.delete("SCRIPT_VERSION");
-    else Deno.env.set("SCRIPT_VERSION", previousScriptVersion);
+    for (const [name, value] of Object.entries(previousBuildVars)) {
+      if (value === undefined) Deno.env.delete(name);
+      else Deno.env.set(name, value);
+    }
   }
   await Deno.chmod(dest, 0o755).catch(() => {});
   const rustcVersion = await captureCommand(rustcPath, ["--version"]);
