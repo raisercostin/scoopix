@@ -56,6 +56,7 @@
 - [x] `act53` Add bucket autoupdate for daily manifest version bumps with commit and push #status/closed
 - [x] `act55` Strip debuginfo from rustc-built Rust installs #status/closed
 - [x] `act56` Include commit time in git-derived versions, same as rbang #status/closed
+- [x] `act57` Version timestamps in UTC, mtime for uncommitted edits, builder id in SCRIPT_VERSION #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -245,6 +246,10 @@
 ### act56
 - 2026-11-30T19:48:37+02 #actor/actor01 created title="Include commit time in git-derived versions, same as rbang"
 - 2026-11-30T19:48:38+02 #actor/actor01 closed reason="git-derived versions use --date=format:%Y%m%dT%H%M%S in local, remote git and git-log discovery; rbang installed via scoopix, rbang build and dev-autoupdate all print 0.1.0-20261130T194745.8.main.g5e89e31.hab4c8fea845e; full autotest passes"
+
+### act57
+- 2026-11-30T19:54:22+02 #actor/actor01 created title="Version timestamps in UTC, mtime for uncommitted edits, builder id in SCRIPT_VERSION"
+- 2026-11-30T19:54:22+02 #actor/actor01 closed reason="gitCommitUtc for commit times; prepareLocalSource uses mtime when git status reports the file; rustc builds get SCRIPT_VERSION=<version>+scoopix; rbang via scoopix, rbang build and dev-autoupdate show the same version with +scoopix/+rbang/+rustc; full autotest passes"
 
 ## Graph
 
