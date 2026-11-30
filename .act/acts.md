@@ -58,8 +58,9 @@
 - [x] `act56` Include commit time in git-derived versions, same as rbang #status/closed
 - [x] `act57` Version timestamps in UTC, mtime for uncommitted edits, builder id in SCRIPT_VERSION #status/closed
 - [x] `act58` Pass commit, repo, source and build details to Rust builds #status/closed
-- [ ] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/open
-  - [ ] `act61` Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust) #status/open
+- [x] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/closed
+  - [ ] `act64` Live installs of rbang scripts run rbang run <source> (edit and run without upgrade) #status/open
+  - [x] `act61` Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust) #status/closed
     - [x] `act63` rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths #status/closed
 - [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
 - [x] `act62` ~~Recommended plan (2026-11-30)~~ ## #status/deleted
@@ -263,6 +264,7 @@
 
 ### act59
 - 2026-11-30T20:11:44+02 #actor/actor01 created title="Install Rust scripts with //DEPS (rbang scripts) by building them with cargo"
+- 2026-11-30T20:27:23+02 #actor/actor01 closed reason="rbang scripts install through rbang (act61); live follow-up recorded as subact"
 
 ### act60
 - 2026-11-30T20:12:12+02 #actor/actor01 created title="Accept MSYS /d/... paths for local sources and buckets on Windows"
@@ -272,6 +274,7 @@
 - 2026-11-30T20:14:33+02 #actor/actor01 created title="Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"
 - 2026-11-30T20:14:33+02 #actor/actor01 moved parent="act59"
 - 2026-11-30T20:15:05+02 #actor/actor01 added content="act61-plan-install-deps-scripts-by-delegating-to-rbang.md"
+- 2026-11-30T20:27:23+02 #actor/actor01 closed reason="implemented: isRbangScript routing, rbangInfo (missing/old rbang errors), buildRustWithRbang via RBANG_BUILDER=scoopix rbang export exe, version from rbang info tools, main/rbang bucket entry, rbang-detect autotest; ownurls.rs installs, ownurls --version = folder version + '+scoopix'. Live via rbang run not done yet (follow-up)"
 
 ### act62
 - 2026-11-30T20:14:33+02 #actor/actor01 created title="## Recommended plan (2026-11-30)"
@@ -282,12 +285,17 @@
 - 2026-11-30T20:22:36+02 #actor/actor01 moved parent="act61"
 - 2026-11-30T20:22:36+02 #actor/actor01 closed reason="Done in rbang 014f581: rbang info tools <src> gives version and inputs; RBANG_BUILDER=scoopix rbang export exe -O <apps>/<name>/<version>/bin/<name>.exe <src> builds and copies untracked; /d/... paths accepted. Verified with ownurls.rs: --version = info version + '+scoopix'"
 
+### act64
+- 2026-11-30T20:27:23+02 #actor/actor01 created title="Live installs of rbang scripts run rbang run <source> (edit and run without upgrade)"
+- 2026-11-30T20:27:23+02 #actor/actor01 moved parent="act59"
+
 ## Graph
 
 | Relation | From | To |
 | --- | --- | --- |
 | `contains` | `act28` | `act54` |
 | `contains` | `act59` | `act61` |
+| `contains` | `act59` | `act64` |
 | `contains` | `act61` | `act63` |
 
 ```mermaid
@@ -297,7 +305,9 @@ flowchart LR
   act59["act59 Install Rust scripts with //DEPS (rbang scripts) by building them with cargo"]
   act61["act61 Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"]
   act63["act63 rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths"]
+  act64["act64 Live installs of rbang scripts run rbang run <source> (edit and run without upgrade)"]
   act28 -->|contains| act54
   act59 -->|contains| act61
+  act59 -->|contains| act64
   act61 -->|contains| act63
 ```
