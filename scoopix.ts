@@ -324,8 +324,8 @@ async function addBucket(url: string, name?: string) {
   }
   const absPath = url.startsWith("http://") || url.startsWith("https://")
     ? url
-    : isAbsolute(url)
-    ? url
+    : isAbsolute(nativeLocalPath(url))
+    ? nativeLocalPath(url)
     : join(Deno.cwd(), url);
 
   cfg.buckets[bucketName] = absPath;
@@ -2011,8 +2011,12 @@ async function directLocalRustSourceApp(
   opts: any = {},
 ): Promise<{ appName: string; version: string; info: ScoopixApp; bucket: string } | null> {
   if (/^https?:\/\//i.test(app) || !app.toLowerCase().endsWith(".rs")) return null;
-  const path = isAbsolute(app) ? app : join(Deno.cwd(), app);
-  if (!(await exists(path))) return null;
+  const local = nativeLocalPath(app);
+  const path = isAbsolute(local) ? local : join(Deno.cwd(), local);
+  if (!(await exists(path))) {
+    if (/^git\+/i.test(app)) return null;
+    throw new Error(`Local Rust source not found: ${path}`);
+  }
   const appName = opts.name ?? appNameFromSourcePath(path);
   const bin = Deno.build.os === "windows" ? `${appName}.exe` : appName;
   return {
@@ -2097,6 +2101,16 @@ function msysPath(path: string): string {
   const forward = path.replaceAll("\\", "/");
   const drive = forward.match(/^([A-Za-z]):\/(.*)$/);
   return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : forward;
+}
+
+/**
+ * On Windows, `/d/x` and `/cygdrive/d/x` -> `D:/x`. Git Bash passes MSYS paths unchanged to native programs when
+ * path conversion is off (`MSYS_NO_PATHCONV=1`), and Deno would read `/d/x` as `<current drive>:\d\x`.
+ */
+function nativeLocalPath(path: string): string {
+  if (Deno.build.os !== "windows") return path;
+  const drive = path.match(/^\/(?:cygdrive\/)?([A-Za-z])(\/.*)?$/);
+  return drive ? `${drive[1].toUpperCase()}:${drive[2] ?? "/"}` : path;
 }
 
 async function writeLaunchers(
@@ -2853,6 +2867,7 @@ async function installDenoSource(source: string, opts: any) {
 }
 
 async function installApp(app: string, opts: any = {}) {
+  app = nativeLocalPath(app);
   if (/\.(?:ts|tsx|js|jsx|mts|mjs)(?:[?#].*)?$/i.test(app)) {
     await installDenoSource(app, opts);
     return;
