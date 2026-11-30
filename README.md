@@ -415,7 +415,7 @@ For every app with a `versionsFinder` in a local bucket, it takes the newest dis
 - checks that every changed download URL exists, and leaves the app unchanged if one doesn't;
 - recomputes each pinned `sha256` whose URL changed;
 - edits the manifest text in place, so the file keeps its formatting;
-- makes one commit per app (`micro: update to 2.0.15`) when the bucket is in git and the manifest file has no uncommitted changes;
+- makes one commit per app (`chore(micro): update to 2.0.15`, a Conventional Commits message) when the bucket is in git and the manifest file has no uncommitted changes;
 - pushes at the end.
 
 When the push is refused (no remote, or no rights), it warns and keeps the commits locally. `--no-push` commits only, and `--no-commit` writes the files only. Remote URL buckets are skipped, because they can't be edited in place: maintain a local clone instead. Apps whose versions come from `git-log` build from their git source and are skipped. The exit code is 1 when any app failed, so a scheduler can report it.

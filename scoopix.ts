@@ -1453,7 +1453,7 @@ async function bucketAutoupdate(target: string | undefined, opts: { dryRun?: boo
         updated++;
         if (gitRoot) {
           const add = await gitResult(gitRoot, ["add", "--", file]);
-          const commit = add.ok ? await gitResult(gitRoot, ["commit", "-m", `${appName}: update to ${latest}`, "--", file]) : add;
+          const commit = add.ok ? await gitResult(gitRoot, ["commit", "-m", `chore(${appName}): update to ${latest}`, "--", file]) : add;
           if (!commit.ok) throw new Error(`git commit failed, the change is left uncommitted:\n${commit.text}`);
           commits++;
         }
@@ -5495,7 +5495,7 @@ async function testBucketAutoupdate() {
     if (tool.sha256 !== newHash) throw new Error("autoupdate should refresh the pinned sha256 of the changed url");
     assertIncludes(text, '"provides": ["tool"],', "autoupdate should keep the manifest formatting");
     assertIncludes(text, '"note": "1.0.0 stays"', "autoupdate should not touch versionsFinder");
-    assertIncludes(await git("log", "-1", "--format=%s"), "tool: update to 1.2.0", "autoupdate should commit each updated app");
+    assertIncludes(await git("log", "-1", "--format=%s"), "chore(tool): update to 1.2.0", "autoupdate should commit each updated app");
     if (await git("status", "--porcelain")) throw new Error("autoupdate should leave the bucket clean after committing");
     if (await bucketAutoupdate("autotest/tool", { push: false }) !== 0) throw new Error("a second autoupdate should find nothing to do");
     console.log("autotest passed: bucket-autoupdate");
