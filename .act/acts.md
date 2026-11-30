@@ -28,6 +28,7 @@
 - [x] `act26` Explain install ownership collisions and lock failures with actionable recovery guidance #status/closed
 - [x] `act27` Fix direct local source install from git repo with unborn HEAD and Windows SHELL path detection #status/closed
 - [ ] `act28` Add Scoop-style Windows .exe shim launcher with .shim metadata for sidecar DLLs, cwd, env, and arguments #status/open
+  - [ ] `act54` Bug: rtee ssh-msys fails with os error 3 because ssh-msys is a sh launcher behind MSYS links #status/open
 - [ ] `act29` Add Docker-backed Rust/source builds and fallback behind an explicit --approve-docker-build trust gate #status/open
 - [ ] `act30` Extend direct HTTP/Git URL installs beyond single-file Rust and Deno scripts #status/open
 - [ ] `act31` Persist approval records keyed by source URL, version, commit/hash, and build strategy #status/open
@@ -231,6 +232,24 @@
 - 2026-11-30T12:37:58+02 #actor/actor01 created title="Add bucket autoupdate for daily manifest version bumps with commit and push"
 - 2026-11-30T12:37:58+02 #actor/actor01 closed reason="bucket autoupdate [bucket|bucket/app] with --dry-run, --no-commit, --no-push; per-app commits, push with warning on refusal, url existence check, sha256 refresh, in-place text edit; autotest bucket-autoupdate"
 
+### act54
+- 2026-11-30T17:43:41+02 #actor/actor01 created title="Make ssh-msys startable by native Windows launchers such as rtee"
+- 2026-11-30T17:43:41+02 #actor/actor01 moved parent="act28"
+- 2026-11-30T17:46:09+02 #actor/actor01 updated title="Bug: rtee ssh-msys fails with os error 3 because ssh-msys is a sh launcher behind MSYS links"
+
 ### act55
 - 2026-11-30T19:00:08+02 #actor/actor01 created title="Strip debuginfo from rustc-built Rust installs"
 - 2026-11-30T19:00:09+02 #actor/actor01 closed reason="rustcArgsFor adds -C strip=debuginfo after -O; remote-rust autotest passes"
+
+## Graph
+
+| Relation | From | To |
+| --- | --- | --- |
+| `contains` | `act28` | `act54` |
+
+```mermaid
+flowchart LR
+  act28["act28 Add Scoop-style Windows .exe shim launcher with .shim metadata for sidecar DLLs, cwd, env, and arguments"]
+  act54["act54 Bug: rtee ssh-msys fails with os error 3 because ssh-msys is a sh launcher behind MSYS links"]
+  act28 -->|contains| act54
+```
