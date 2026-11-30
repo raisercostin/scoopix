@@ -59,7 +59,9 @@
 - [x] `act57` Version timestamps in UTC, mtime for uncommitted edits, builder id in SCRIPT_VERSION #status/closed
 - [x] `act58` Pass commit, repo, source and build details to Rust builds #status/closed
 - [ ] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/open
+  - [ ] `act61` Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust) #status/open
 - [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
+- [ ] `act62` ## Recommended plan (2026-11-30) #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -265,15 +267,26 @@
 - 2026-11-30T20:12:12+02 #actor/actor01 created title="Accept MSYS /d/... paths for local sources and buckets on Windows"
 - 2026-11-30T20:12:13+02 #actor/actor01 closed reason="nativeLocalPath converts /d/x and /cygdrive/d/x to D:/x for install and bucket add; missing local .rs reports not found; commit b668286"
 
+### act61
+- 2026-11-30T20:14:33+02 #actor/actor01 created title="Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"
+- 2026-11-30T20:14:33+02 #actor/actor01 moved parent="act59"
+
+### act62
+- 2026-11-30T20:14:33+02 #actor/actor01 created title="## Recommended plan (2026-11-30)"
+
 ## Graph
 
 | Relation | From | To |
 | --- | --- | --- |
 | `contains` | `act28` | `act54` |
+| `contains` | `act59` | `act61` |
 
 ```mermaid
 flowchart LR
   act28["act28 Add Scoop-style Windows .exe shim launcher with .shim metadata for sidecar DLLs, cwd, env, and arguments"]
   act54["act54 Bug: rtee ssh-msys fails with os error 3 because ssh-msys is a sh launcher behind MSYS links"]
+  act59["act59 Install Rust scripts with //DEPS (rbang scripts) by building them with cargo"]
+  act61["act61 Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"]
   act28 -->|contains| act54
+  act59 -->|contains| act61
 ```
