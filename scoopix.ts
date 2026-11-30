@@ -2361,7 +2361,7 @@ async function prepareGitSource(appName: string, declaredVersion: string, infoOb
   const fullSha = await gitOutput(["rev-parse", "HEAD"], repoDir);
   const shortSha = await gitOutput(["rev-parse", "--short=7", "HEAD"], repoDir);
   const count = await gitOutput(["rev-list", "--count", "HEAD"], repoDir);
-  const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%d", "HEAD"], repoDir);
+  const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%dT%H%M%S", "HEAD"], repoDir);
   const isoDate = await gitOutput(["show", "-s", "--format=%cI", "HEAD"], repoDir);
   const subject = await gitOutput(["show", "-s", "--format=%s", "HEAD"], repoDir);
   const authorName = await gitOutput(["show", "-s", "--format=%an", "HEAD"], repoDir);
@@ -2415,7 +2415,7 @@ async function localGitSourceInfo(sourcePath: string) {
   if (!fullSha) return null;
   const shortSha = await gitOutput(["rev-parse", "--short=7", "HEAD"], root);
   const count = await gitOutput(["rev-list", "--count", "HEAD"], root);
-  const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%d", "HEAD"], root);
+  const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%dT%H%M%S", "HEAD"], root);
   const isoDate = await gitOutput(["show", "-s", "--format=%cI", "HEAD"], root);
   const branch = await gitOutput(["rev-parse", "--abbrev-ref", "HEAD"], root).catch(() => "HEAD");
   const ref = branch && branch !== "HEAD" ? branch : "HEAD";
@@ -2501,7 +2501,7 @@ async function discoverGitFileVersions(appName: string, infoObj: ScoopixApp, sou
     "log",
     "--follow",
     "--max-count=20",
-    "--date=format:%Y%m%d",
+    "--date=format:%Y%m%dT%H%M%S",
     "--format=%H%x09%h%x09%cd",
     "--",
     filePath,

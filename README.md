@@ -238,8 +238,10 @@ Direct local Rust installs are normal installs. Scoopix records the original sou
 For local files inside a Git worktree, the version is anchored to the current commit and the exact source snapshot hash:
 
 ```text
-<formal-version>-<commit-date>.<commit-count>.<branch>.g<commit>.h<source-hash>
+<formal-version>-<commit-date>T<HHmmss>.<commit-count>.<branch>.g<commit>.h<source-hash>
 ```
+
+The commit date and time are in the commit's own timezone, as `git show --date=format:%Y%m%dT%H%M%S` prints them. rbang builds compute the same string and pass it as `SCRIPT_VERSION`, so a tool shows the same version whether scoopix or rbang built it. Versions from Git sources without a local snapshot omit `.h<source-hash>`.
 
 For local files outside Git, the version uses file mtime plus the exact source snapshot hash:
 
@@ -283,9 +285,9 @@ scoopix installed
 Each line shows the command name, the package as `<bucket>/<name>:<version>`, and where it came from, prefixed with `live:` for live installs:
 
 ```text
-rbang   direct/rbang:0.1.0-20261128T185151.h0383176aa940  @ live:D:\work\rbang\rbang.rs
-rteel   direct/rteel:0.1.7-20260824.196.main.g2d47908...  @ D:\work\scripts\rtee.rs
-sudo    main/sudo:0.1.1-20261101.197.main.gfde4da4        @ https://github.com/raisercostin/scripts.git sudo.rs
+rbang   direct/rbang:0.1.0-20261128T185151.h0383176aa940         @ live:D:\work\rbang\rbang.rs
+rteel   direct/rteel:0.1.7-20260824T101500.196.main.g2d47908...  @ D:\work\scripts\rtee.rs
+sudo    main/sudo:0.1.1-20261101T091200.197.main.gfde4da4        @ https://github.com/raisercostin/scripts.git sudo.rs
 ```
 
 `list --full` adds each app's description.
@@ -320,7 +322,7 @@ scoopix reinstall rteel --approve-rustc-build
 Use `switch` to select an already installed version without downloading/building a new one:
 
 ```bash
-scoopix switch rteel@0.1.7-20260824.196.main.g2d47908.h037203ec61f6
+scoopix switch rteel@0.1.7-20260824T101500.196.main.g2d47908.h037203ec61f6
 ```
 
 Use `cleanup` to remove old installed version directories while keeping the current version:
