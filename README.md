@@ -534,6 +534,7 @@ Working now:
 * Archive installs can preserve extracted application trees and expose multiple shims, used by the Windows ArangoDB package.
 * Manifest `healthcheck` can verify the installed target after install or upgrade.
 * Multi-archive packages (`archives` with pinned sha256, in-process `tar.zst`/`tar.gz` extraction, launchers with env defaults) build self-contained bundles such as `main/rsync`, MSYS2 rsync plus ssh for Windows.
+* Single-`url` packages can pin a `sha256` next to `url`. It is checked on every install, against a fresh download or the cached file; on a mismatch the cached file is removed and the install stops. `scoopix info <name>` shows the verified hash as `download sha256`.
 
 ## 📝 Roadmap and Work Log
 

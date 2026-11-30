@@ -167,6 +167,8 @@ export interface ScoopixArchiveFields {
 
 export interface ScoopixArchEntry extends ScoopixArchiveFields {
   url?: string;
+  /** Pinned sha256 of the `url` download, verified on every install (cached or fresh). */
+  sha256?: string;
   extract?: "zip" | "tar.gz" | "tgz" | "tar.zst";
   extractRoot?: string;
   bin: ScoopixBinary;
@@ -223,6 +225,8 @@ export interface ScoopixApp extends ScoopixArchiveFields {
   depends?: string[];
   type?: "bin" | "src" | "meta";
   url?: string;
+  /** Pinned sha256 of the `url` download, verified on every install (cached or fresh). */
+  sha256?: string;
   git?: string;
   ref?: string;
   path?: string;
@@ -1364,6 +1368,7 @@ async function printAppInfo(app: string) {
   print("source file", provenance.sourceFile);
   print("cached source", provenance.cachedSource);
   print("source sha256", provenance.sourceSha256);
+  print("download sha256", provenance.downloadSha256 ? `${provenance.downloadSha256} (verified)` : undefined);
   print("ref", provenance.ref);
   print("path", provenance.path);
   print("commit", provenance.commit);
@@ -1564,6 +1569,7 @@ async function downloadAndInstall(
     extractRoot?: string;
     ignoreDownloadCache?: boolean;
     aria2?: boolean;
+    sha256?: string;
   } = {},
 ) {
   const appName = opts.appName ?? basename(dest);
@@ -1586,6 +1592,7 @@ async function downloadAndInstall(
       await downloadFile(url, cacheFile, { label: `${appName} ${versionPart}`, aria2: opts.aria2 });
     }
   }
+  if (opts.sha256) await verifyDownloadSha256(appName, url, cacheFile, opts.sha256);
 
   if (extract) {
     status(`[extract] ${extract} ${cacheFile} -> ${tempDir}`);
@@ -1899,6 +1906,22 @@ async function writeLaunchers(
   }
 }
 
+/**
+ * Checks a downloaded file against its pinned sha256. On a mismatch the file is removed, so a corrupt or
+ * tampered cache entry is downloaded again next time, and the install stops.
+ */
+async function verifyDownloadSha256(appName: string, url: string, file: string, expected: string): Promise<Uint8Array> {
+  if (!/^[0-9a-f]{64}$/i.test(expected)) throw new Error(`${appName}: sha256 for ${url} must be 64 hex characters`);
+  const bytes = await Deno.readFile(file);
+  const actual = hex(await crypto.subtle.digest("SHA-256", bytes));
+  if (actual !== expected.toLowerCase()) {
+    await Deno.remove(file).catch(() => {});
+    throw new Error(`${appName}: sha256 mismatch for ${url}\nexpected ${expected}\nactual   ${actual}\nThe cached file was removed.`);
+  }
+  info(`verifyDownloadSha256: ${basename(file)} matches ${actual}`);
+  return bytes;
+}
+
 /** Downloads, verifies, and extracts every pinned archive, then writes config files and launchers. */
 async function installFromArchives(appName: string, version: string, infoObj: ScoopixApp, binDir: string, opts: any) {
   const archives = infoObj.archives ?? [];
@@ -1913,12 +1936,7 @@ async function installFromArchives(appName: string, version: string, infoObj: Sc
     if (!/^[0-9a-f]{64}$/i.test(archive.sha256 ?? "")) throw new Error(`${appName}: archive ${archive.url} needs a sha256`);
     const cacheFile = join(CACHE_DIR, "archives", basename(new URL(archive.url).pathname));
     await downloadFile(archive.url, cacheFile, { force: opts.ignoreDownloadCache, label: `${appName} ${version} ${basename(cacheFile)}`, aria2: opts.aria2 });
-    const bytes = await Deno.readFile(cacheFile);
-    const actual = hex(await crypto.subtle.digest("SHA-256", bytes));
-    if (actual !== archive.sha256.toLowerCase()) {
-      await Deno.remove(cacheFile).catch(() => {});
-      throw new Error(`${appName}: sha256 mismatch for ${archive.url}\nexpected ${archive.sha256}\nactual   ${actual}\nThe cached file was removed.`);
-    }
+    const bytes = await verifyDownloadSha256(appName, archive.url, cacheFile, archive.sha256);
     status(`[extract] ${basename(cacheFile)}`);
     await untarEntries(decompressArchive(bytes, archive.url, infoObj.extract), async (path, data) => {
       const rel = root ? (path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null) : path;
@@ -1962,7 +1980,7 @@ async function installFromArchives(appName: string, version: string, infoObj: Sc
   };
 }
 
-async function installFromBinary(infoObj: ScoopixApp, dest: string, opts: any) {
+async function installFromBinary(infoObj: ScoopixApp, dest: string, opts: any): Promise<Record<string, unknown>> {
   info(`installApp: downloading binary from ${infoObj.url} -> ${dest}`);
   await downloadAndInstall(
     infoObj.url!,
@@ -1978,8 +1996,14 @@ async function installFromBinary(infoObj: ScoopixApp, dest: string, opts: any) {
       extractRoot: infoObj.extractRoot,
       ignoreDownloadCache: opts.ignoreDownloadCache,
       aria2: opts.aria2,
+      sha256: infoObj.sha256,
     },
   );
+  return {
+    sourceType: "url",
+    url: infoObj.url,
+    ...(infoObj.sha256 ? { downloadSha256: infoObj.sha256.toLowerCase() } : {}),
+  };
 }
 
 function appBinNames(bin: ScoopixBinary | undefined, appName: string): string[] {
@@ -2705,7 +2729,7 @@ async function installApp(app: string, opts: any = {}) {
   } else if (infoObj.archives) {
     provenance = await installFromArchives(appName, version, infoObj, appDir, opts);
   } else {
-    await installFromBinary(infoObj, dest, { ...opts, appName, version, installRoot: appDir });
+    provenance = await installFromBinary(infoObj, dest, { ...opts, appName, version, installRoot: appDir });
   }
 
   const artifactSha256 = await sha256File(dest).catch(() => null);
@@ -4977,7 +5001,7 @@ async function runAutotest(test = "all") {
   }
 }
 
-/** Multi-archive package: sha256 pinning, keep/extractRoot layout, config files, launchers, env and envArgs. */
+/** Multi-archive package (sha256 pinning, keep/extractRoot layout, config files, launchers, env, envArgs) and single-url sha256. */
 async function testArchivePackage() {
   status("autotest: archives package with pinned hashes, launchers, env defaults, and config files");
   const root = await Deno.makeTempDir({ prefix: "scoopix-archives-" });
@@ -4994,8 +5018,14 @@ async function testArchivePackage() {
   ).arrayBuffer());
   const tarGz = new Uint8Array(zlib.gzipSync(tar));
   const sha256 = hex(await crypto.subtle.digest("SHA-256", tarGz));
-  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, () => new Response(tarGz));
+  const plain = new TextEncoder().encode("#!/bin/sh\necho single\n");
+  const plainSha256 = hex(await crypto.subtle.digest("SHA-256", plain));
+  const server = Deno.serve(
+    { hostname: "127.0.0.1", port: 0, onListen() {} },
+    (req) => new Response(new URL(req.url).pathname.endsWith(".tar.gz") ? tarGz : plain),
+  );
   const url = `http://127.0.0.1:${server.addr.port}/demo-1.0.tar.gz`;
+  const single = (hash: string) => ({ version: "1.0", url: `http://127.0.0.1:${server.addr.port}/single`, sha256: hash, bin: "single" });
   const app = (hash: string) => ({
     version: "1.0",
     archives: [{ url, sha256: hash }],
@@ -5012,7 +5042,12 @@ async function testArchivePackage() {
   try {
     configureScoopixHome(root);
     const bucket = join(root, "archtest.json");
-    await Deno.writeTextFile(bucket, JSON.stringify({ demo: app(sha256), tampered: app("0".repeat(64)) }));
+    await Deno.writeTextFile(bucket, JSON.stringify({
+      demo: app(sha256),
+      tampered: app("0".repeat(64)),
+      single: single(plainSha256.toUpperCase()),
+      "single-tampered": single("0".repeat(64)),
+    }));
     await addBucket(bucket, "archtest");
     await installApp("archtest/demo", { suppressOutput: true });
 
@@ -5040,6 +5075,15 @@ async function testArchivePackage() {
     let rejected = "";
     try { await installApp("archtest/tampered", { suppressOutput: true }); } catch (err) { rejected = String(err); }
     assertIncludes(rejected, "sha256 mismatch", "a wrong pinned hash must stop the install");
+
+    await installApp("archtest/single", { suppressOutput: true });
+    if ((await readAppState("single"))?.provenance?.downloadSha256 !== plainSha256) {
+      throw new Error("single-url provenance should record the verified download hash");
+    }
+    rejected = "";
+    try { await installApp("archtest/single-tampered", { suppressOutput: true }); } catch (err) { rejected = String(err); }
+    assertIncludes(rejected, "sha256 mismatch", "a wrong sha256 on a single-url download must stop the install");
+    if (await exists(join(CACHE_DIR, "single-tampered#1.0.tar.gz"))) throw new Error("a mismatching download must be removed from the cache");
     console.log("autotest passed: archives");
   } finally {
     configureScoopixHome(originalHome);
