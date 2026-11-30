@@ -53,6 +53,7 @@
 - [x] `act51` Explain in the rsync manifest why it bundles its own ssh, and print manifest notes after install #status/closed
 - [x] `act52` Fix reinstall for packages without versionsFinder #status/closed
 - [x] `act53` Add bucket autoupdate for daily manifest version bumps with commit and push #status/closed
+- [x] `act55` Strip debuginfo from rustc-built Rust installs #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -229,3 +230,7 @@
 ### act53
 - 2026-11-30T12:37:58+02 #actor/actor01 created title="Add bucket autoupdate for daily manifest version bumps with commit and push"
 - 2026-11-30T12:37:58+02 #actor/actor01 closed reason="bucket autoupdate [bucket|bucket/app] with --dry-run, --no-commit, --no-push; per-app commits, push with warning on refusal, url existence check, sha256 refresh, in-place text edit; autotest bucket-autoupdate"
+
+### act55
+- 2026-11-30T19:00:08+02 #actor/actor01 created title="Strip debuginfo from rustc-built Rust installs"
+- 2026-11-30T19:00:09+02 #actor/actor01 closed reason="rustcArgsFor adds -C strip=debuginfo after -O; remote-rust autotest passes"
