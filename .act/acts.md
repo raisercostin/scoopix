@@ -34,7 +34,7 @@
 - [ ] `act32` Add dry-run output for PATH configuration and removal #status/open
 - [ ] `act33` Add automated tests for PATH config strategies and Windows registry updates #status/open
 - [ ] `act34` Improve archive auto-detection for tar.gz and zip #status/open
-- [ ] `act35` Add Scoop-style hash checking for downloads #status/open
+- [x] `act35` Add Scoop-style hash checking for downloads #status/closed
 - [ ] `act36` Show signature and checksum details in info for binary and source installs #status/open
 - [ ] `act37` Explore URL-first package conventions so buckets shrink to catalogs and overrides #status/open
 - [ ] `act38` Support distributed community buckets #status/open
@@ -162,6 +162,7 @@
 ### act35
 - 2026-11-28T21:07:15+02 #actor/actor01 created title="Add Scoop-style hash checking for downloads"
 - 2026-11-30T12:19:54+02 #actor/actor01 added content="act35-add-scoop-style-hash-checking-for-downloads.md"
+- 2026-11-30T12:25:56+02 #actor/actor01 closed reason="sha256 pinning for single-url and multi-archive downloads, verified on fresh and cached files; mismatch removes the cache entry; recorded as downloadSha256 in provenance; covered by the archives autotest"
 
 ### act36
 - 2026-11-28T21:07:15+02 #actor/actor01 created title="Show signature and checksum details in info for binary and source installs"
