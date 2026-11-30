@@ -271,7 +271,7 @@ Scoopix separates three responsibilities:
 
 - Using apps: `install`, `upgrade`, `reinstall`, `downgrade`, `switch`, `cleanup`, `uninstall`, `pin`, `unpin`, `versions`, and `info`.
 - Using buckets: `fetch`, `search`, `available`, `list --all`, `bucket add`, `bucket remove`, and `bucket list`.
-- Maintaining buckets: `bucket discover`, `bucket apply`, `bucket import`, `bucket ignore`, `bucket test`, `bucket commit`, `bucket push`, `bucket reset`, and `bucket lint`.
+- Maintaining buckets: `bucket autoupdate`, `bucket discover`, `bucket apply`, `bucket import`, `bucket ignore`, `bucket test`, `bucket commit`, `bucket push`, `bucket reset`, and `bucket lint`.
 
 Use `list` to show installed apps:
 
@@ -380,6 +380,24 @@ scoopix bucket discover main/rtee
 scoopix bucket apply main/rtee 0.1.7
 scoopix bucket lint main
 ```
+
+To keep a bucket current, run `bucket autoupdate` on a schedule, for example once a day (cron, Synology Task Scheduler, or Windows Task Scheduler). Users then see the new versions with their next `scoopix fetch`, at most a day late:
+
+```bash
+scoopix bucket autoupdate --dry-run   # report what would change, and check that the new downloads exist
+scoopix bucket autoupdate             # all local buckets: update, commit, push
+scoopix bucket autoupdate dev         # one bucket; dev/micro for one app
+```
+
+For every app with a `versionsFinder` in a local bucket, it takes the newest discovered version that is newer than the manifest and not ignored with `bucket ignore`. Then it:
+
+- checks that every changed download URL exists, and leaves the app unchanged if one doesn't;
+- recomputes each pinned `sha256` whose URL changed;
+- edits the manifest text in place, so the file keeps its formatting;
+- makes one commit per app (`micro: update to 2.0.15`) when the bucket is in git and the manifest file has no uncommitted changes;
+- pushes at the end.
+
+When the push is refused (no remote, or no rights), it warns and keeps the commits locally. `--no-push` commits only, and `--no-commit` writes the files only. Remote URL buckets are skipped, because they can't be edited in place: maintain a local clone instead. Apps whose versions come from `git-log` build from their git source and are skipped. The exit code is 1 when any app failed, so a scheduler can report it.
 
 `scoopix update` is a compatibility alias for `scoopix fetch`.
 

@@ -1230,6 +1230,254 @@ async function bucketReset(target: string) {
   await runCommandWithLogs("git", ["-C", root, "checkout", "--", relPath], `bucket reset ${target}`, root, { briefFailure: true });
 }
 
+// --- bucket autoupdate: bump manifest versions from versionsFinder, keep formatting, commit and push ---
+
+function skipJsonWs(text: string, i: number): number {
+  while (i < text.length && /\s/.test(text[i])) i++;
+  return i;
+}
+
+function skipJsonString(text: string, i: number): number {
+  for (i++; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === '"') return i + 1;
+  }
+  throw new Error("unterminated JSON string");
+}
+
+function skipJsonValue(text: string, i: number): number {
+  i = skipJsonWs(text, i);
+  if (text[i] === '"') return skipJsonString(text, i);
+  if (text[i] === "{" || text[i] === "[") {
+    let depth = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '"') {
+        i = skipJsonString(text, i);
+        continue;
+      }
+      if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") {
+        depth--;
+        if (depth === 0) return i + 1;
+      }
+      i++;
+    }
+    throw new Error("unterminated JSON value");
+  }
+  while (i < text.length && !/[,}\]\s]/.test(text[i])) i++;
+  return i;
+}
+
+/** Offsets of each member value of the JSON object starting at `start`, so a value can be edited in place. */
+function jsonMemberSpans(text: string, start: number): Map<string, [number, number]> {
+  let i = skipJsonWs(text, start);
+  if (text[i] !== "{") throw new Error("expected a JSON object");
+  i++;
+  const spans = new Map<string, [number, number]>();
+  for (;;) {
+    i = skipJsonWs(text, i);
+    if (text[i] === "}") return spans;
+    if (text[i] === ",") {
+      i++;
+      continue;
+    }
+    const keyStart = i;
+    i = skipJsonString(text, i);
+    const key = JSON.parse(text.slice(keyStart, i));
+    i = skipJsonWs(text, i);
+    if (text[i] !== ":") throw new Error(`expected ':' after ${key}`);
+    const valueStart = skipJsonWs(text, i + 1);
+    i = skipJsonValue(text, valueStart);
+    spans.set(key, [valueStart, i]);
+  }
+}
+
+/** Pinned `{url, sha256}` pairs whose url changed between the old and the updated manifest value. */
+function changedPinnedDownloads(before: unknown, after: unknown, found: { oldHash: string; url: string; target: Record<string, unknown> }[] = []) {
+  if (Array.isArray(before) && Array.isArray(after)) {
+    before.forEach((item, index) => changedPinnedDownloads(item, after[index], found));
+  } else if (before && after && typeof before === "object" && typeof after === "object") {
+    const b = before as Record<string, unknown>;
+    const a = after as Record<string, unknown>;
+    if (typeof b.sha256 === "string" && typeof a.url === "string" && a.url !== b.url) {
+      found.push({ oldHash: b.sha256, url: a.url, target: a });
+    }
+    for (const key of Object.keys(b)) {
+      if (key !== "versionsFinder") changedPinnedDownloads(b[key], a[key], found);
+    }
+  }
+  return found;
+}
+
+/** Download urls (`url`, `urls`, archive urls) that differ between the old and the updated manifest value. */
+function changedUrls(before: unknown, after: unknown, found: string[] = []): string[] {
+  if (Array.isArray(before) && Array.isArray(after)) {
+    before.forEach((item, index) => changedUrls(item, after[index], found));
+  } else if (before && after && typeof before === "object" && typeof after === "object") {
+    const b = before as Record<string, unknown>;
+    const a = after as Record<string, unknown>;
+    for (const key of Object.keys(b)) {
+      if (key === "versionsFinder") continue;
+      if (key === "url" && typeof a.url === "string" && a.url !== b.url) found.push(a.url);
+      else if (key === "urls" && Array.isArray(a.urls)) {
+        (a.urls as unknown[]).forEach((url, index) => {
+          if (typeof url === "string" && url !== (b.urls as unknown[])?.[index]) found.push(url);
+        });
+      } else changedUrls(b[key], a[key], found);
+    }
+  }
+  return found;
+}
+
+async function assertUrlExists(url: string) {
+  if (!/^https?:\/\//.test(url)) return;
+  let response = await fetch(url, { method: "HEAD" });
+  if (!response.ok) {
+    response = await fetch(url);
+    await response.body?.cancel();
+  }
+  if (!response.ok) throw new Error(`download for the new version not found: ${url} (HTTP ${response.status})`);
+}
+
+async function sha256OfUrl(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`download failed for ${url}: HTTP ${response.status} ${response.statusText}`);
+  return hex(await crypto.subtle.digest("SHA-256", await response.arrayBuffer()));
+}
+
+/**
+ * Rewrites one app's manifest text from `oldVersion` to `newVersion` like `bucket apply`, but edits the text in
+ * place so the file keeps its formatting, and replaces pinned sha256 values for every url that changed.
+ */
+async function bumpAppManifestText(
+  appText: string,
+  appId: string,
+  oldVersion: string,
+  newVersion: string,
+  opts: { hash?: boolean } = {},
+): Promise<string> {
+  const before = JSON.parse(appText);
+  const expected = replaceVersionInValue(before, oldVersion, newVersion) as Record<string, unknown>;
+  expected.version = newVersion;
+  const finder = jsonMemberSpans(appText, 0).get("versionsFinder");
+  const bump = (part: string) => part.split(oldVersion).join(newVersion);
+  let text = finder
+    ? bump(appText.slice(0, finder[0])) + appText.slice(finder[0], finder[1]) + bump(appText.slice(finder[1]))
+    : bump(appText);
+  for (const url of changedUrls(before, expected)) await assertUrlExists(url);
+  if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(expected)) {
+    throw new Error(`${appId}: the version text also appears in keys or other values; update it with 'bucket apply' instead`);
+  }
+  if (opts.hash === false) return text;
+  for (const pinned of changedPinnedDownloads(before, expected)) {
+    status(`[autoupdate] ${appId}: hashing ${pinned.url}`);
+    const hash = await sha256OfUrl(pinned.url);
+    pinned.target.sha256 = hash;
+    text = text.split(pinned.oldHash).join(hash);
+  }
+  if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(expected)) {
+    throw new Error(`${appId}: the version text also appears in keys or other values; update it with 'bucket apply' instead`);
+  }
+  return text;
+}
+
+async function gitResult(root: string, args: string[]): Promise<{ ok: boolean; text: string }> {
+  const result = await new Deno.Command("git", { args: ["-C", root, ...args], stdout: "piped", stderr: "piped" }).output();
+  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes).trim();
+  return { ok: result.success, text: [decode(result.stdout), decode(result.stderr)].filter(Boolean).join("\n") };
+}
+
+/**
+ * Administrative bucket maintenance, meant to run daily: for every app with a versionsFinder in local buckets,
+ * applies the newest discovered version (skipping ignored ones), refreshes pinned hashes, commits one commit per app
+ * when the bucket is in git, and pushes. Users then get the new versions with their next `scoopix fetch`.
+ */
+async function bucketAutoupdate(target: string | undefined, opts: { dryRun?: boolean; commit?: boolean; push?: boolean }) {
+  const requestedBucket = target?.split("/", 2)[0];
+  const requestedApp = target?.includes("/") ? target.split("/", 2)[1] : undefined;
+  const ignored = await readIgnoredVersions();
+  let updated = 0;
+  let failed = 0;
+  let maintained = 0;
+
+  for (const { name: bucket, path } of await listBuckets()) {
+    if (requestedBucket && bucket !== requestedBucket) continue;
+    if (path.startsWith("http://") || path.startsWith("https://")) {
+      if (requestedBucket) throw new Error(`Bucket '${bucket}' is remote (${path}); add a local clone to maintain it.`);
+      info(`bucket autoupdate: skipping remote bucket '${bucket}'`);
+      continue;
+    }
+    maintained++;
+    const singleFile = (await Deno.stat(path)).isFile;
+    const gitRoot = opts.commit === false ? null : await gitRootForBucketPath(path);
+    if (opts.commit !== false && !gitRoot) status(`[autoupdate] ${bucket}: not in git, changes are written but not committed`);
+    const manifest = await loadBucket(bucket, path);
+    if (!manifest) throw new Error(`Bucket '${bucket}' could not be loaded.`);
+    let commits = 0;
+
+    for (const [appName, meta] of Object.entries(manifest)) {
+      const app = meta as ScoopixApp;
+      if (requestedApp && appName !== requestedApp) continue;
+      if (!app.versionsFinder) continue;
+      const appId = `${bucket}/${appName}`;
+      const finders = Array.isArray(app.versionsFinder) ? app.versionsFinder : [app.versionsFinder];
+      if (finders.some((finder) => finder.type === "git-log")) {
+        info(`bucket autoupdate: ${appId} follows its git source; nothing to bump`);
+        continue;
+      }
+      const file = singleFile ? path : join(path, `${appName}.json`);
+      try {
+        const skip = new Set((ignored.apps[appId] ?? []).map((entry) => entry.version));
+        const latest = (await discoverVersions(appId, app)).find((version) => !skip.has(version));
+        if (!latest || compareVersionStrings(latest, app.version) <= 0) {
+          console.log(`${appId}: up to date (${app.version})`);
+          continue;
+        }
+        if (!opts.dryRun && gitRoot && (await gitResult(gitRoot, ["status", "--porcelain", "--", file])).text) {
+          throw new Error(`${file} has uncommitted changes; commit or reset them first`);
+        }
+        const text = await Deno.readTextFile(file);
+        const [start, end] = singleFile
+          ? jsonMemberSpans(text, 0).get(appName) ?? [0, 0]
+          : [skipJsonWs(text, 0), skipJsonValue(text, 0)];
+        // A dry run still checks that the new downloads exist, but does not download them to hash.
+        const appText = await bumpAppManifestText(text.slice(start, end), appId, app.version, latest, { hash: !opts.dryRun });
+        if (opts.dryRun) {
+          console.log(`${appId}: ${app.version} -> ${latest} (dry run)`);
+          updated++;
+          continue;
+        }
+        await Deno.writeTextFile(file, text.slice(0, start) + appText + text.slice(end));
+        console.log(`${appId}: ${app.version} -> ${latest}`);
+        updated++;
+        if (gitRoot) {
+          const add = await gitResult(gitRoot, ["add", "--", file]);
+          const commit = add.ok ? await gitResult(gitRoot, ["commit", "-m", `${appName}: update to ${latest}`, "--", file]) : add;
+          if (!commit.ok) throw new Error(`git commit failed, the change is left uncommitted:\n${commit.text}`);
+          commits++;
+        }
+      } catch (err) {
+        failed++;
+        error(`${appId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    if (gitRoot && commits > 0 && opts.push !== false) {
+      const push = await gitResult(gitRoot, ["push"]);
+      if (push.ok) status(`[autoupdate] ${bucket}: pushed ${commits} commit${commits === 1 ? "" : "s"}`);
+      else {
+        failed++;
+        warn(`${bucket}: push failed (no remote or no rights?); the ${commits} commit${commits === 1 ? " is" : "s are"} kept locally:\n${push.text}`);
+      }
+    }
+  }
+
+  if (requestedBucket && maintained === 0) throw new Error(`Bucket '${requestedBucket}' is not configured.`);
+  console.log(`bucket autoupdate: ${updated} updated${opts.dryRun ? " (dry run)" : ""}, ${failed} failed`);
+  return failed;
+}
+
 async function bucketLint(target?: string) {
   await ensureDefaultMainBucket();
   const entries = await listBuckets();
@@ -4510,6 +4758,7 @@ function assertNotIncludes(haystack: string, needle: string, message: string) {
 const AUTOTESTS = [
   "remote-rust",
   "archives",
+  "bucket-autoupdate",
   "locks",
   "install-force",
   "install-alias",
@@ -4532,6 +4781,10 @@ async function runAutotest(test = "all") {
   }
   if (test === "archives") {
     await testArchivePackage();
+    return;
+  }
+  if (test === "bucket-autoupdate") {
+    await testBucketAutoupdate();
     return;
   }
   if (test === "list") {
@@ -4994,9 +5247,87 @@ async function runAutotest(test = "all") {
 
     await testRemoteRustInstall();
     await testArchivePackage();
+    await testBucketAutoupdate();
     console.log("autotest passed");
   } finally {
     configureScoopixHome(originalHome);
+    await Deno.remove(root, { recursive: true }).catch(() => {});
+  }
+}
+
+/** bucket autoupdate: newest version applied in place (formatting kept), pinned hash refreshed, one git commit. */
+async function testBucketAutoupdate() {
+  status("autotest: bucket autoupdate bumps versions, refreshes hashes, and commits");
+  const root = await Deno.makeTempDir({ prefix: "scoopix-autoupdate-" });
+  const originalHome = USER_HOME;
+  const body = (version: string) => new TextEncoder().encode(`tool ${version}\n`);
+  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (req) => {
+    const path = new URL(req.url).pathname;
+    if (path === "/releases") return new Response("v1.0.0 v1.1.0 v1.2.0 v2.0.0-ignored");
+    if (path.startsWith("/missing/")) return new Response("not found", { status: 404 });
+    return new Response(body(path.split("-").pop() ?? ""));
+  });
+  const base = `http://127.0.0.1:${server.addr.port}`;
+  const oldHash = hex(await crypto.subtle.digest("SHA-256", body("1.0.0")));
+  const newHash = hex(await crypto.subtle.digest("SHA-256", body("1.2.0")));
+  try {
+    configureScoopixHome(join(root, "home"));
+    const repo = join(root, "repo");
+    await ensureDir(repo);
+    const git = async (...args: string[]) => {
+      const out = await gitResult(repo, args);
+      if (!out.ok) throw new Error(`git ${args.join(" ")} failed: ${out.text}`);
+      return out.text;
+    };
+    await git("init", "-q");
+    await git("config", "user.name", "autotest");
+    await git("config", "user.email", "autotest@example.invalid");
+    const bucketFile = join(repo, "bucket.json");
+    await Deno.writeTextFile(bucketFile, [
+      "{",
+      '  "tool": {',
+      '    "version": "1.0.0",',
+      '    "provides": ["tool"],',
+      `    "url": "${base}/tool-1.0.0",`,
+      `    "sha256": "${oldHash}",`,
+      '    "bin": "tool",',
+      `    "versionsFinder": { "url": "${base}/releases", "pattern": "v(\\\\d+\\\\.\\\\d+\\\\.\\\\d+)", "note": "1.0.0 stays" }`,
+      "  },",
+      '  "broken": {',
+      '    "version": "1.0.0",',
+      `    "url": "${base}/missing/broken-1.0.0",`,
+      '    "bin": "broken",',
+      `    "versionsFinder": { "url": "${base}/releases", "pattern": "v(1\\\\.\\\\d+\\\\.\\\\d+)" }`,
+      "  },",
+      '  "static": { "version": "3.0", "url": "https://example.invalid/static-3.0", "bin": "static" }',
+      "}",
+      "",
+    ].join("\n"));
+    await git("add", ".");
+    await git("commit", "-qm", "init");
+    await addBucket(bucketFile, "autotest");
+    const ignored = await readIgnoredVersions();
+    ignored.apps["autotest/tool"] = [{ version: "2.0.0", ignoredAt: new Date().toISOString() }];
+    await writeIgnoredVersions(ignored);
+
+    const failed = await bucketAutoupdate("autotest", { push: false });
+    if (failed !== 1) throw new Error(`autoupdate should fail only the app whose new download is missing, got ${failed}`);
+    if (JSON.parse(await Deno.readTextFile(bucketFile)).broken.version !== "1.0.0") {
+      throw new Error("autoupdate must not write a version whose download does not exist");
+    }
+    const text = await Deno.readTextFile(bucketFile);
+    const tool = JSON.parse(text).tool;
+    if (tool.version !== "1.2.0") throw new Error(`autoupdate should apply the newest non-ignored version, got ${tool.version}`);
+    if (tool.sha256 !== newHash) throw new Error("autoupdate should refresh the pinned sha256 of the changed url");
+    assertIncludes(text, '"provides": ["tool"],', "autoupdate should keep the manifest formatting");
+    assertIncludes(text, '"note": "1.0.0 stays"', "autoupdate should not touch versionsFinder");
+    assertIncludes(await git("log", "-1", "--format=%s"), "tool: update to 1.2.0", "autoupdate should commit each updated app");
+    if (await git("status", "--porcelain")) throw new Error("autoupdate should leave the bucket clean after committing");
+    if (await bucketAutoupdate("autotest/tool", { push: false }) !== 0) throw new Error("a second autoupdate should find nothing to do");
+    console.log("autotest passed: bucket-autoupdate");
+  } finally {
+    configureScoopixHome(originalHome);
+    await server.shutdown();
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }
 }
@@ -5462,6 +5793,20 @@ await new Command()
           await updateManifestAppVersion(app, version);
         } catch (err) {
           error(`Bucket apply failed: ${app}`);
+          console.error(`Reason: ${err instanceof Error ? err.message : String(err)}`);
+          Deno.exit(1);
+        }
+      })
+      .command("autoupdate [target:string]", "Apply the newest discovered versions in local buckets, commit and push")
+      .option("--dry-run", "Only report which apps would be updated")
+      .option("--no-commit", "Write manifest changes without committing them")
+      .option("--no-push", "Commit but do not push")
+      .action(async (opts, target) => {
+        try {
+          const failed = await bucketAutoupdate(target, { dryRun: opts.dryRun, commit: opts.commit, push: opts.push });
+          if (failed > 0) Deno.exit(1);
+        } catch (err) {
+          error(`Bucket autoupdate failed${target ? `: ${target}` : ""}`);
           console.error(`Reason: ${err instanceof Error ? err.message : String(err)}`);
           Deno.exit(1);
         }

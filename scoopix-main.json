@@ -96,11 +96,6 @@
         "type": "web-regex",
         "url": "https://download.arangodb.com/arangodb311/Community/Windows/",
         "pattern": "ArangoDB3-(3\\.11\\.\\d+(?:-\\d+)?)_win64\\.zip"
-      },
-      {
-        "type": "web-regex",
-        "url": "https://download.arangodb.com/arangodb312/Community/Linux/",
-        "pattern": "arangodb3-linux-(3\\.12\\.\\d+(?:-\\d+)?)_x86_64\\.tar\\.gz"
       }
     ],
     "arch": {
