@@ -60,6 +60,7 @@
 - [x] `act58` Pass commit, repo, source and build details to Rust builds #status/closed
 - [ ] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/open
   - [ ] `act61` Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust) #status/open
+    - [x] `act63` rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths #status/closed
 - [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
 - [x] `act62` ~~Recommended plan (2026-11-30)~~ ## #status/deleted
 
@@ -276,12 +277,18 @@
 - 2026-11-30T20:14:33+02 #actor/actor01 created title="## Recommended plan (2026-11-30)"
 - 2026-11-30T20:15:05+02 #actor/actor01 deleted reason="duplicate created by mistake; the plan lives in act61 under act59"
 
+### act63
+- 2026-11-30T20:22:36+02 #actor/actor01 created title="rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths"
+- 2026-11-30T20:22:36+02 #actor/actor01 moved parent="act61"
+- 2026-11-30T20:22:36+02 #actor/actor01 closed reason="Done in rbang 014f581: rbang info tools <src> gives version and inputs; RBANG_BUILDER=scoopix rbang export exe -O <apps>/<name>/<version>/bin/<name>.exe <src> builds and copies untracked; /d/... paths accepted. Verified with ownurls.rs: --version = info version + '+scoopix'"
+
 ## Graph
 
 | Relation | From | To |
 | --- | --- | --- |
 | `contains` | `act28` | `act54` |
 | `contains` | `act59` | `act61` |
+| `contains` | `act61` | `act63` |
 
 ```mermaid
 flowchart LR
@@ -289,6 +296,8 @@ flowchart LR
   act54["act54 Bug: rtee ssh-msys fails with os error 3 because ssh-msys is a sh launcher behind MSYS links"]
   act59["act59 Install Rust scripts with //DEPS (rbang scripts) by building them with cargo"]
   act61["act61 Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"]
+  act63["act63 rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths"]
   act28 -->|contains| act54
   act59 -->|contains| act61
+  act61 -->|contains| act63
 ```
