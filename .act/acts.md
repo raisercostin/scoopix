@@ -138,6 +138,7 @@
 
 ### act28
 - 2026-11-28T21:07:13+02 #actor/actor01 created title="Add Scoop-style Windows .exe shim launcher with .shim metadata for sidecar DLLs, cwd, env, and arguments"
+- 2026-11-30T12:19:56+02 #actor/actor01 added content="act28-add-scoop-style-windows-exe-shim-launcher-with-s.md"
 
 ### act29
 - 2026-11-28T21:07:13+02 #actor/actor01 created title="Add Docker-backed Rust/source builds and fallback behind an explicit --approve-docker-build trust gate"
@@ -156,9 +157,11 @@
 
 ### act34
 - 2026-11-28T21:07:15+02 #actor/actor01 created title="Improve archive auto-detection for tar.gz and zip"
+- 2026-11-30T12:19:55+02 #actor/actor01 added content="act34-improve-archive-auto-detection-for-tar-gz-and-zi.md"
 
 ### act35
 - 2026-11-28T21:07:15+02 #actor/actor01 created title="Add Scoop-style hash checking for downloads"
+- 2026-11-30T12:19:54+02 #actor/actor01 added content="act35-add-scoop-style-hash-checking-for-downloads.md"
 
 ### act36
 - 2026-11-28T21:07:15+02 #actor/actor01 created title="Show signature and checksum details in info for binary and source installs"

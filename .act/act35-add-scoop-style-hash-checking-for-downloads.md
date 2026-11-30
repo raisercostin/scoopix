@@ -1,0 +1,2 @@
+Progress (2026-11-30): done for multi-archive packages. Every `archives` entry carries a pinned `sha256`, verified on each install; a cached file that doesn't match is deleted and downloaded again (`installFromArchives` in scoopix.ts).
+Open: plain single-`url` downloads (`downloadAndInstall`) are not checked yet. Next step: accept an optional `sha256` (or Scoop-style `hash`) next to `url` and reuse the archives verification code.
