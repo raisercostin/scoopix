@@ -61,7 +61,7 @@
 - [ ] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/open
   - [ ] `act61` Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust) #status/open
 - [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
-- [ ] `act62` ## Recommended plan (2026-11-30) #status/open
+- [x] `act62` ~~Recommended plan (2026-11-30)~~ ## #status/deleted
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -270,9 +270,11 @@
 ### act61
 - 2026-11-30T20:14:33+02 #actor/actor01 created title="Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"
 - 2026-11-30T20:14:33+02 #actor/actor01 moved parent="act59"
+- 2026-11-30T20:15:05+02 #actor/actor01 added content="act61-plan-install-deps-scripts-by-delegating-to-rbang.md"
 
 ### act62
 - 2026-11-30T20:14:33+02 #actor/actor01 created title="## Recommended plan (2026-11-30)"
+- 2026-11-30T20:15:05+02 #actor/actor01 deleted reason="duplicate created by mistake; the plan lives in act61 under act59"
 
 ## Graph
 
