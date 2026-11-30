@@ -2361,7 +2361,7 @@ async function prepareGitSource(appName: string, declaredVersion: string, infoOb
   const fullSha = await gitOutput(["rev-parse", "HEAD"], repoDir);
   const shortSha = await gitOutput(["rev-parse", "--short=7", "HEAD"], repoDir);
   const count = await gitOutput(["rev-list", "--count", "HEAD"], repoDir);
-  const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%dT%H%M%S", "HEAD"], repoDir);
+  const date = await gitCommitUtc("HEAD", repoDir);
   const isoDate = await gitOutput(["show", "-s", "--format=%cI", "HEAD"], repoDir);
   const subject = await gitOutput(["show", "-s", "--format=%s", "HEAD"], repoDir);
   const authorName = await gitOutput(["show", "-s", "--format=%an", "HEAD"], repoDir);
@@ -2401,6 +2401,11 @@ function gitDerivedVersion(declaredVersion: string, date: string, count: string,
   return `${declaredVersion}-${date}.${count}.${safeVersionPart(ref)}.g${shortSha}`;
 }
 
+/** Commit time of `rev` as UTC `YYYYMMDDTHHmmss`, the same form as file mtimes in versions. */
+async function gitCommitUtc(rev: string, cwd: string): Promise<string> {
+  return compactUtcDateTime(new Date(Number(await gitOutput(["show", "-s", "--format=%ct", rev], cwd)) * 1000));
+}
+
 function compactUtcDateTime(date: Date): string {
   const iso = date.toISOString();
   return `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}`;
@@ -2415,7 +2420,7 @@ async function localGitSourceInfo(sourcePath: string) {
   if (!fullSha) return null;
   const shortSha = await gitOutput(["rev-parse", "--short=7", "HEAD"], root);
   const count = await gitOutput(["rev-list", "--count", "HEAD"], root);
-  const date = await gitOutput(["show", "-s", "--format=%cd", "--date=format:%Y%m%dT%H%M%S", "HEAD"], root);
+  const date = await gitCommitUtc("HEAD", root);
   const isoDate = await gitOutput(["show", "-s", "--format=%cI", "HEAD"], root);
   const branch = await gitOutput(["rev-parse", "--abbrev-ref", "HEAD"], root).catch(() => "HEAD");
   const ref = branch && branch !== "HEAD" ? branch : "HEAD";
@@ -2464,8 +2469,11 @@ async function prepareLocalSource(appName: string, declaredVersion: string, info
   const shortSha = sha256.slice(0, 12);
   const git = await localGitSourceInfo(livePath);
   const fileTime = (await Deno.stat(livePath)).mtime ?? new Date();
+  // Uncommitted or untracked: the commit time would hide the edit, so use the file's mtime instead.
+  const dirty = git ? Boolean(await gitOutput(["status", "--porcelain", "--", git.path], git.gitRoot).catch(() => "")) : false;
+  const stamp = git && !dirty ? git.date : compactUtcDateTime(fileTime);
   const version = git
-    ? `${formalVersion}-${git.date}.${git.count}.${safeVersionPart(git.ref)}.g${git.shortSha}.h${shortSha}`
+    ? `${formalVersion}-${stamp}.${git.count}.${safeVersionPart(git.ref)}.g${git.shortSha}.h${shortSha}`
     : `${formalVersion}-${compactUtcDateTime(fileTime)}.h${shortSha}`;
   const extension = extname(livePath) || ".src";
   const snapshotPath = join(CACHE_DIR, "direct-sources", `${safeStateName(appName)}#${safeStateName(version)}${extension}`);
@@ -2501,15 +2509,15 @@ async function discoverGitFileVersions(appName: string, infoObj: ScoopixApp, sou
     "log",
     "--follow",
     "--max-count=20",
-    "--date=format:%Y%m%dT%H%M%S",
-    "--format=%H%x09%h%x09%cd",
+    "--format=%H%x09%h%x09%ct",
     "--",
     filePath,
   ], repoDir);
   const versions: string[] = [];
   for (const line of log.split(/\r?\n/).filter(Boolean)) {
-    const [fullSha, shortSha, date] = line.split("\t");
-    if (!fullSha || !shortSha || !date) continue;
+    const [fullSha, shortSha, epoch] = line.split("\t");
+    if (!fullSha || !shortSha || !epoch) continue;
+    const date = compactUtcDateTime(new Date(Number(epoch) * 1000));
     const count = await gitOutput(["rev-list", "--count", fullSha], repoDir);
     const formalVersion = infoObj.srcVersionDetector
       ? await gitOutput(["show", `${fullSha}:${filePath}`], repoDir).then(async (text) => {
@@ -2599,6 +2607,9 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
   const crateName = safeStateName(appName).replace(/^[^A-Za-z_]/, "_").replace(/[^A-Za-z0-9_]/g, "_");
   const rustcArgsFor = (extra: string[]) => [sourcePath, "--crate-name", crateName, "-O", "-C", "strip=debuginfo", ...extra, "-o", dest];
   let args = rustcArgsFor(infoObj.rustc?.args ?? []);
+  // Read by programs with option_env!("SCRIPT_VERSION"); `+scoopix` is SemVer build metadata naming the builder.
+  const previousScriptVersion = Deno.env.get("SCRIPT_VERSION");
+  Deno.env.set("SCRIPT_VERSION", `${version}+scoopix`);
   try {
     await runCommandWithLogs(rustcPath, args, `rustc build for '${appName}'`, Deno.cwd(), { briefFailure: true });
   } catch (preferredError) {
@@ -2611,6 +2622,9 @@ async function buildRustWithLocalRustc(appName: string, version: string, infoObj
     } catch {
       throw preferredError;
     }
+  } finally {
+    if (previousScriptVersion === undefined) Deno.env.delete("SCRIPT_VERSION");
+    else Deno.env.set("SCRIPT_VERSION", previousScriptVersion);
   }
   await Deno.chmod(dest, 0o755).catch(() => {});
   const rustcVersion = await captureCommand(rustcPath, ["--version"]);

@@ -238,10 +238,12 @@ Direct local Rust installs are normal installs. Scoopix records the original sou
 For local files inside a Git worktree, the version is anchored to the current commit and the exact source snapshot hash:
 
 ```text
-<formal-version>-<commit-date>T<HHmmss>.<commit-count>.<branch>.g<commit>.h<source-hash>
+<formal-version>-<YYYYMMDD>T<HHmmss>.<commit-count>.<branch>.g<commit>.h<source-hash>
 ```
 
-The commit date and time are in the commit's own timezone, as `git show --date=format:%Y%m%dT%H%M%S` prints them. rbang builds compute the same string and pass it as `SCRIPT_VERSION`, so a tool shows the same version whether scoopix or rbang built it. Versions from Git sources without a local snapshot omit `.h<source-hash>`.
+The time is in UTC. It's the commit time, or the file's modification time when the file has uncommitted or untracked edits, so a later time always means newer code without comparing hashes. Versions from Git sources without a local snapshot omit `.h<source-hash>`.
+
+Rust builds also receive the version as `SCRIPT_VERSION` (read it with `option_env!("SCRIPT_VERSION")`), with the builder added as SemVer build metadata: `<version>+scoopix`. rbang computes the same version and adds `+rbang` (or `+rustc` for its self-build), so the same source shows the same version whichever tool built it, and the part after `+` says which one did. By SemVer rules the `+` part doesn't affect which version is newer.
 
 For local files outside Git, the version uses file mtime plus the exact source snapshot hash:
 
