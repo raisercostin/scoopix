@@ -55,6 +55,7 @@
 - [x] `act52` Fix reinstall for packages without versionsFinder #status/closed
 - [x] `act53` Add bucket autoupdate for daily manifest version bumps with commit and push #status/closed
 - [x] `act55` Strip debuginfo from rustc-built Rust installs #status/closed
+- [x] `act56` Include commit time in git-derived versions, same as rbang #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -240,6 +241,10 @@
 ### act55
 - 2026-11-30T19:00:08+02 #actor/actor01 created title="Strip debuginfo from rustc-built Rust installs"
 - 2026-11-30T19:00:09+02 #actor/actor01 closed reason="rustcArgsFor adds -C strip=debuginfo after -O; remote-rust autotest passes"
+
+### act56
+- 2026-11-30T19:48:37+02 #actor/actor01 created title="Include commit time in git-derived versions, same as rbang"
+- 2026-11-30T19:48:38+02 #actor/actor01 closed reason="git-derived versions use --date=format:%Y%m%dT%H%M%S in local, remote git and git-log discovery; rbang installed via scoopix, rbang build and dev-autoupdate all print 0.1.0-20261130T194745.8.main.g5e89e31.hab4c8fea845e; full autotest passes"
 
 ## Graph
 
