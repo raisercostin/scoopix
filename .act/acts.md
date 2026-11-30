@@ -59,6 +59,7 @@
 - [x] `act57` Version timestamps in UTC, mtime for uncommitted edits, builder id in SCRIPT_VERSION #status/closed
 - [x] `act58` Pass commit, repo, source and build details to Rust builds #status/closed
 - [ ] `act59` Install Rust scripts with //DEPS (rbang scripts) by building them with cargo #status/open
+- [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -259,6 +260,10 @@
 
 ### act59
 - 2026-11-30T20:11:44+02 #actor/actor01 created title="Install Rust scripts with //DEPS (rbang scripts) by building them with cargo"
+
+### act60
+- 2026-11-30T20:12:12+02 #actor/actor01 created title="Accept MSYS /d/... paths for local sources and buckets on Windows"
+- 2026-11-30T20:12:13+02 #actor/actor01 closed reason="nativeLocalPath converts /d/x and /cygdrive/d/x to D:/x for install and bucket add; missing local .rs reports not found; commit b668286"
 
 ## Graph
 
