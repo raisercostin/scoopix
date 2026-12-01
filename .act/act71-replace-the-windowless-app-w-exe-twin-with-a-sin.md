@@ -1,0 +1,11 @@
+Replace the windowless <app>w.exe twin with a single console exe using consoleAllocationPolicy=detached on Windows 11
+Today (act69, act70) a console desktop app such as ownurls gets a twin `<app>w.exe`: the same bytes with the PE Subsystem field set to GUI (2 instead of 3), like java/javaw and python/pythonw. Start menu and autostart entries run the twin, so no console window opens; `ownurls` on PATH stays the console exe. This is the established practice on Windows 10, because Windows decides about the console from the Subsystem field before the program runs, and no single exe behaves well everywhere:
+- console exe: works in every shell (waits, exit code, stdin, Ctrl+C), but Explorer/Start menu/autostart open a console window (ConEmu/cmder keeps it open even after FreeConsole);
+- GUI exe + AttachConsole(ATTACH_PARENT_PROCESS): no window from Explorer, but cmd and PowerShell don't wait (the prompt returns at once and log lines print over it, exit codes are lost, input is shared). See Raymond Chen, The Old New Thing, "How do I write a program that can be run either as a console or a GUI application?" (answer: ship two programs, e.g. devenv.com/devenv.exe).
+
+Newer option: recent Windows 11 builds have an app-manifest setting `consoleAllocationPolicy` (value `detached`). A console-subsystem exe with it gets no console when started without one (Explorer, shortcuts), and behaves normally in shells. That gives one exe and no twin. Search: `consoleAllocationPolicy manifest detached`. First verify the minimum Windows build and the exact manifest syntax and namespace.
+
+Work, when a target machine runs a Windows build that supports it:
+- rbang: a directive (e.g. `//WINDOWS_CONSOLE detached`, or a general `//MANIFEST`) that embeds an RT_MANIFEST resource with consoleAllocationPolicy, like //ICON embeds the icon (UpdateResourceW after the build, resource 1, type 24). Keep the existing manifest content if the toolchain already embeds one.
+- scoopix: skip the twin (ensureWindowlessTwin / linkWindowlessTwin) when the exe's manifest declares consoleAllocationPolicy=detached and the running Windows supports it; keep the twin on older Windows (the user's machine is Windows 10 19045 today).
+- ownurls: check that start-up errors are still visible (message box when there is no console window, as in 427e9c6).
