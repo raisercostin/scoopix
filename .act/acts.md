@@ -69,6 +69,7 @@
 - [x] `act67` Suggest the command for a mistyped one instead of looking it up as an app #status/closed
 - [x] `act68` Create the Start menu entry by default for desktop apps and keep entries across reinstall #status/closed
 - [x] `act69` Start console desktop apps from shortcuts through a windowless app-w.exe twin #status/closed
+- [x] `act70` Put the windowless app-w.exe twin on PATH next to the console command #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -313,6 +314,10 @@
 ### act69
 - 2026-12-01T11:43:55+02 #actor/actor01 created title="Start console desktop apps from shortcuts through a windowless app-w.exe twin"
 - 2026-12-01T11:43:56+02 #actor/actor01 closed reason="ensureWindowlessTwin patches PE subsystem 3->2 into <app>w.exe in linkAppBinaries and before writing entries; verified ownurlsw.exe runs (--version, exit 0) and the Start menu .lnk targets it; synthetic-PE autotest; commit 5cb5bbc"
+
+### act70
+- 2026-12-01T11:51:13+02 #actor/actor01 created title="Put the windowless app-w.exe twin on PATH next to the console command"
+- 2026-12-01T11:51:13+02 #actor/actor01 closed reason="linkWindowlessTwin in linkAppBinaries; verified ownurlsw on PATH after reinstall; commit 1ba1055"
 
 ## Graph
 
