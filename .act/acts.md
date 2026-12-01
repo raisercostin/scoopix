@@ -67,6 +67,7 @@
 - [x] `act65` Autoupdate commits use Conventional Commits: chore(<app>): update to <version> #status/closed
 - [x] `act66` Add shortcut and autostart commands for per-user Start menu and login entries #status/closed
 - [x] `act67` Suggest the command for a mistyped one instead of looking it up as an app #status/closed
+- [x] `act68` Create the Start menu entry by default for desktop apps and keep entries across reinstall #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -303,6 +304,10 @@
 ### act67
 - 2026-12-01T11:32:01+02 #actor/actor01 created title="Suggest the command for a mistyped one instead of looking it up as an app"
 - 2026-12-01T11:32:01+02 #actor/actor01 closed reason="root action checks closestCommandName before the app-script fallback; commit b027909"
+
+### act68
+- 2026-12-01T11:37:13+02 #actor/actor01 created title="Create the Start menu entry by default for desktop apps and keep entries across reinstall"
+- 2026-12-01T11:37:13+02 #actor/actor01 closed reason="exeHasIcon PE check; install --shortcut/--no-shortcut/--autostart; desktop-entries.json prefs; autostart suggested; autotest desktop-entries; commit 5ddbcd4"
 
 ## Graph
 
