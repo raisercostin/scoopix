@@ -4291,6 +4291,30 @@ function commandList(commandOrCommands: string | string[] | undefined): string[]
   return Array.isArray(commandOrCommands) ? commandOrCommands : [commandOrCommands];
 }
 
+/** The command name within edit distance 2 of `word` (closest first), or null; exact names are not typos. */
+function closestCommandName(word: string, names: string[]): string | null {
+  const distance = (a: string, b: string) => {
+    const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = row[0];
+      row[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const next = row[j];
+        row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = next;
+      }
+    }
+    return row[b.length];
+  };
+  const lower = word.toLowerCase();
+  if (names.includes(lower)) return null;
+  const ranked = names
+    .map((name) => ({ name, d: distance(lower, name) }))
+    .filter(({ name, d }) => d <= (name.length <= 4 ? 1 : 2))
+    .sort((a, b) => a.d - b.d);
+  return ranked[0]?.name ?? null;
+}
+
 async function runPackageScriptAction(app: string, scriptName: string) {
   try {
     await runPackageScript(app, scriptName);
@@ -5809,6 +5833,14 @@ await new Command()
   .description("Scoop like installer for Linux - user space, buckets, user light contributions")
   .arguments("[app:string] [script:string]")
   .action(async function (_opts, app, script) {
+    // `scoopix <app> <script>` runs a package script, so a mistyped command (`unistall`) would otherwise be
+    // looked up as an app. A near miss of a command name that is not an app stops with a suggestion.
+    const suggestion = app ? closestCommandName(app, this.getCommands().flatMap((c) => [c.getName(), ...c.getAliases()])) : null;
+    if (app && suggestion && !(await findApp(app).catch(() => null))) {
+      error(`Unknown command '${app}'. Did you mean '${suggestion}'?`);
+      console.error(`Run: scoopix ${[suggestion, script].filter(Boolean).join(" ")}`);
+      Deno.exit(1);
+    }
     if (app && script) {
       await runPackageScriptAction(app, script);
       return;
