@@ -71,6 +71,7 @@
 - [x] `act69` Start console desktop apps from shortcuts through a windowless app-w.exe twin #status/closed
 - [x] `act70` Put the windowless app-w.exe twin on PATH next to the console command #status/closed
 - [ ] `act71` Replace the windowless <app>w.exe twin with a single console exe using consoleAllocationPolicy=detached on Windows 11 #status/open
+- [ ] `act72` Make reinstall accept the same spec as install (source paths and URLs) #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -322,6 +323,9 @@
 
 ### act71
 - 2026-12-01T12:04:59+02 #actor/actor01 created title="Replace the windowless <app>w.exe twin with a single console exe using consoleAllocationPolicy=detached on Windows 11"
+
+### act72
+- 2026-12-01T12:07:47+02 #actor/actor01 created title="Make reinstall accept the same spec as install (source paths and URLs)"
 
 ## Graph
 
