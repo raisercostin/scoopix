@@ -1676,6 +1676,8 @@ async function upgradeDirectLocalSource(app: string, opts: any = {}): Promise<bo
     ...opts,
     name: appName,
     requestedApp: app,
+    // Keep the recorded source mode: install alone would turn a live install back into a snapshot.
+    live: opts.live ?? provenance.sourceMode === "live",
   });
   const current = await installedVersion(appName);
   return current !== installed || Boolean(opts.ignoreBuildCache || opts.ignoreDownloadCache || opts.forceArtifactBuild);
@@ -1748,6 +1750,8 @@ async function reinstallApp(app: string, opts: any = {}) {
       ...opts,
       name: appName,
       requestedApp: app,
+      // Keep the recorded source mode unless --live / --no-live asks to switch.
+      live: opts.live ?? provenance.sourceMode === "live",
       ignoreBuildCache: true,
       ignoreDownloadCache: true,
       forceArtifactBuild: true,
@@ -6245,6 +6249,8 @@ await new Command()
   .option("--approve-rustc-build", "Allow compiling downloaded Rust source with local rustc")
   .option("--keep-temp", "Keep extracted files in ~/.scoopix/temp/<app>")
   .option("--system", "Run system install commands after building, requires root")
+  .option("--live", "Make a direct local source live-followed (default: keep the recorded mode)")
+  .option("--no-live", "Make a live direct local source a snapshot again")
   .action(async (opts, app) => {
     try {
       if (opts.system && !(await isRootUser())) {
@@ -6260,6 +6266,7 @@ await new Command()
         approveRustcBuild: opts.approveRustcBuild,
         keepTemp: opts.keepTemp,
         system: opts.system,
+        live: opts.live,
       });
     } catch (err) {
       error(`Reinstall failed: ${app}`);
