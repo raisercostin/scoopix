@@ -2873,7 +2873,7 @@ async function linkAppBinaries(
   await Deno.symlink(shimTarget, binPath, { type: "file" });
   await writeAppState(appName, packageId, version, provenance);
   await writeShimState(shimName, packageId, version, shimTarget);
-  await ensureWindowlessTwin(join(versionDir, "bin", binName));
+  await linkWindowlessTwin(packageId, appName, version, binName, shimName);
 
   console.log(`Installed '${packageId}:${version}' -> ${binPath}${liveSourceSuffix(provenance)}`);
 }
@@ -3464,9 +3464,28 @@ async function printShadowedCommandHints(shimNames: string[]) {
   if (suggestHash) console.log("If Bash still runs the other one, clear its command cache with: hash -r");
 }
 
+/** Writes `<bin>w.exe` (see ensureWindowlessTwin) and puts it on PATH as `<shim>w.exe`, like javaw next to java. */
+async function linkWindowlessTwin(packageId: string, appName: string, version: string, binName: string, shimName: string) {
+  const twin = await ensureWindowlessTwin(join(APPS_DIR, appName, version, "bin", binName));
+  if (!twin || !/\.exe$/i.test(shimName)) return;
+  const twinShim = shimName.replace(/\.exe$/i, "w.exe");
+  const twinPath = join(BIN_DIR, twinShim);
+  const twinTarget = join(APPS_DIR, appName, "current", "bin", basename(twin));
+  try {
+    await assertShimAvailable(twinShim, twinPath, packageId, version, appName, twin);
+    await Deno.remove(twinPath).catch(() => {});
+    await Deno.symlink(twinTarget, twinPath, { type: "file" });
+    await writeShimState(twinShim, packageId, version, twinTarget);
+  } catch (err) {
+    warn(`no ${twinShim} command: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function removeObsoleteOwnedShims(owner: string, keepNames: Set<string>) {
+  // A kept `tool.exe` keeps its windowless `toolw.exe` too.
+  const keep = new Set([...keepNames, ...[...keepNames].map((name) => name.replace(/\.exe$/i, "w.exe"))]);
   for (const state of await ownedShimStates(owner)) {
-    if (keepNames.has(state.name)) continue;
+    if (keep.has(state.name)) continue;
     await removeOwnedShim(join(BIN_DIR, state.name), owner);
   }
 }
