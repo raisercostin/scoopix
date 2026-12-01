@@ -2873,6 +2873,7 @@ async function linkAppBinaries(
   await Deno.symlink(shimTarget, binPath, { type: "file" });
   await writeAppState(appName, packageId, version, provenance);
   await writeShimState(shimName, packageId, version, shimTarget);
+  await ensureWindowlessTwin(join(versionDir, "bin", binName));
 
   console.log(`Installed '${packageId}:${version}' -> ${binPath}${liveSourceSuffix(provenance)}`);
 }
@@ -3687,7 +3688,56 @@ async function desktopEntry(kind: DesktopEntryKind, app: string | undefined, opt
  */
 async function exeHasIcon(path: string): Promise<boolean> {
   try {
-    const bytes = await Deno.readFile(path);
+    return peHasIcon(await Deno.readFile(path));
+  } catch {
+    return false;
+  }
+}
+
+/** Offset of the optional header's Subsystem field (2 = GUI, 3 = console), or null when not a PE file. */
+function peSubsystemOffset(bytes: Uint8Array): number | null {
+  try {
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (v.getUint16(0, true) !== 0x5a4d) return null;
+    const pe = v.getUint32(0x3c, true);
+    return v.getUint32(pe, true) === 0x4550 ? pe + 24 + 68 : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For a console desktop app `tool.exe`, writes `toolw.exe` next to it: the same bytes with the PE subsystem set to
+ * GUI, so Windows starts it without a console window (like javaw/pythonw). Shortcuts and autostart run the twin; the
+ * shim keeps the console exe, so the command line still shows output. Returns the twin, or null when not needed.
+ * A `toolw.exe` shipped by the package (same name, different size) is left alone.
+ */
+async function ensureWindowlessTwin(exe: string): Promise<string | null> {
+  if (Deno.build.os !== "windows" || !/\.exe$/i.test(exe)) return null;
+  const twin = exe.replace(/\.exe$/i, "w.exe");
+  try {
+    const bytes = await Deno.readFile(exe);
+    const at = peSubsystemOffset(bytes);
+    if (at === null || !peHasIcon(bytes)) return null;
+    const subsystem = new DataView(bytes.buffer, bytes.byteOffset).getUint16(at, true);
+    if (subsystem !== 3) return null; // already a GUI program: no console to hide
+    const existing = await Deno.stat(twin).catch(() => null);
+    const source = await Deno.stat(exe);
+    if (existing && existing.size !== bytes.length) return twin; // the package's own
+    if (!existing || (existing.mtime?.getTime() ?? 0) < (source.mtime?.getTime() ?? 0)) {
+      const copy = bytes.slice();
+      new DataView(copy.buffer).setUint16(at, 2, true);
+      await Deno.writeFile(twin, copy);
+    }
+    return twin;
+  } catch (err) {
+    warn(`no windowless ${basename(twin)}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+function peHasIcon(bytes: Uint8Array): boolean {
+  try {
     const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (v.getUint16(0, true) !== 0x5a4d) return false;
     const pe = v.getUint32(0x3c, true);
@@ -3749,8 +3799,8 @@ async function restoreDesktopEntries(appName: string, request: { shortcut?: bool
     if (!entry || !path) continue;
     try {
       const existed = await exists(path);
-      if (!existed) await createDesktopEntry(kind, appName, entry);
-      console.log(`  ${existed ? "kept" : "created"} ${desktopEntryNoun(kind)} ${path}`);
+      await createDesktopEntry(kind, appName, entry);
+      console.log(`  ${existed ? "updated" : "created"} ${desktopEntryNoun(kind)} ${path}`);
     } catch (err) {
       warn(`${desktopEntryLabel(kind)} for '${appName}' not created: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -3762,7 +3812,9 @@ async function restoreDesktopEntries(appName: string, request: { shortcut?: bool
 async function createDesktopEntry(kind: DesktopEntryKind, appName: string, opts: { command?: string; args?: string }): Promise<string> {
   const path = desktopEntryPath(kind, appName);
   if (!path) throw new Error("no per-user Start menu folder: APPDATA is not set");
-  const target = await desktopEntryTarget(appName, opts.command);
+  let target = await desktopEntryTarget(appName, opts.command);
+  const twin = await ensureWindowlessTwin(await Deno.realPath(target).catch(() => target));
+  if (twin) target = join(dirname(target), basename(twin));
   const args = opts.args ?? "";
   if (Deno.build.os === "windows") {
     await writeWindowsShortcut(path, target, args, `${appName} (installed by scoopix)`, kind === "autostart");
@@ -5772,6 +5824,28 @@ async function testDesktopEntries() {
     if (!(await exists(shortcut))) throw new Error("--shortcut should create the entry");
     if (Deno.build.os === "windows") {
       if (await exeHasIcon(exe)) throw new Error("a file without an icon resource is not a desktop app");
+    }
+    // A console exe with an icon gets a GUI-subsystem twin (no console window from shortcuts).
+    const pe = new Uint8Array(0x400);
+    const dv = new DataView(pe.buffer);
+    dv.setUint16(0, 0x5a4d, true);
+    dv.setUint32(0x3c, 0x80, true);
+    dv.setUint32(0x80, 0x4550, true);
+    dv.setUint16(0x86, 1, true); // one section
+    dv.setUint16(0x94, 240, true); // optional header size
+    dv.setUint16(0x98, 0x20b, true); // PE32+
+    dv.setUint16(0x98 + 68, 3, true); // console
+    dv.setUint32(0x98 + 112 + 16, 0x1000, true); // resource directory RVA
+    for (const [at, value] of [[8, 0x100], [12, 0x1000], [16, 0x100], [20, 0x200]]) dv.setUint32(0x188 + at, value, true);
+    dv.setUint16(0x200 + 14, 1, true); // one ID entry in the root
+    dv.setUint32(0x210, 14, true); // RT_GROUP_ICON
+    const gui = join(bin, "gui.exe");
+    await Deno.writeFile(gui, pe);
+    if (Deno.build.os === "windows") {
+      const twin = await ensureWindowlessTwin(gui);
+      if (!twin?.endsWith("guiw.exe")) throw new Error(`console exe with an icon should get a windowless twin, got ${twin}`);
+      if (new DataView((await Deno.readFile(twin)).buffer).getUint16(0x98 + 68, true) !== 2) throw new Error("twin should use the GUI subsystem");
+      if (await ensureWindowlessTwin(join(bin, "demo.exe")) !== null) throw new Error("no twin for a file without an icon");
     }
     if (installedAppName("D:/x/tool-one.rs") !== "tool-one" || installedAppName("main/micro@2.0") !== "micro") {
       throw new Error("installedAppName should derive the app name from sources and bucket specs");
