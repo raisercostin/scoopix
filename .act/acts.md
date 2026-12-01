@@ -72,6 +72,7 @@
 - [x] `act70` Put the windowless app-w.exe twin on PATH next to the console command #status/closed
 - [ ] `act71` Replace the windowless <app>w.exe twin with a single console exe using consoleAllocationPolicy=detached on Windows 11 #status/open
 - [ ] `act72` Make reinstall accept the same spec as install (source paths and URLs) #status/open
+- [ ] `act73` Write Medium articles about scoopix, in the style of the skills CLI guide #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -326,6 +327,9 @@
 
 ### act72
 - 2026-12-01T12:07:47+02 #actor/actor01 created title="Make reinstall accept the same spec as install (source paths and URLs)"
+
+### act73
+- 2026-12-01T12:41:33+02 #actor/actor01 created title="Write Medium articles about scoopix, in the style of the skills CLI guide"
 
 ## Graph
 
