@@ -194,10 +194,16 @@ hash -r
 
 ### Start menu entry and autostart
 
-Both are opt-in, per user, and removed by `uninstall`. They need no admin rights, no registry and no service:
+Both are per user and need no admin rights, no registry and no service.
+
+- **Start menu entry:** on Windows, `install` creates one by default for desktop apps, meaning apps whose exe has an embedded icon (an rbang script with `//ICON`, or a GUI app). Command line tools get none. `install --no-shortcut` skips it and `install --shortcut` forces it; both choices are remembered.
+- **Autostart:** never on by default. For a desktop app, `install` ends with the command to turn it on, and `install --autostart` turns it on directly.
+
+`install` lists the entries it creates, the same way `uninstall` lists what it removes. A reinstall brings back the entries you had: `--remove` turns an entry off for good, and a default shortcut stays off after that.
 
 ```bash
 scoopix shortcut ownurls                 # Start menu entry (search, pin to Start or taskbar)
+scoopix shortcut ownurls --remove        # remove it and don't recreate it on reinstall
 scoopix autostart ownurls                # start at login
 scoopix autostart ownurls --args "serve" # with arguments
 scoopix autostart ownurls --remove       # stop it; also: Task Manager > Startup apps

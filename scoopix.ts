@@ -1976,6 +1976,15 @@ function appNameFromSourcePath(path: string): string {
   return safeStateName(name).replace(/^[.-]+|[.-]+$/g, "") || "app";
 }
 
+/** The app name an install spec ends up as: `--name`, the source file name, or the bucket app name. */
+function installedAppName(spec: string, opts: { name?: string } = {}): string {
+  if (opts.name) return opts.name;
+  const source = nativeLocalPath(spec).replace(/[?#].*$/, "");
+  const gitPath = spec.match(/^git\+.*#[^:]*:(.+)$/)?.[1];
+  if (gitPath || /\.(?:rs|ts|tsx|js|jsx|mts|mjs)$/i.test(source)) return appNameFromSourcePath(gitPath ?? source);
+  return parseVersionedAppSpec(spec).app.split("/").pop()!;
+}
+
 function directRemoteRustSourceApp(app: string, opts: any = {}) {
   const git = gitUrlSource(app) ?? githubBlobSource(app);
   const path = git?.path ?? (/^https?:\/\//i.test(app) ? new URL(app).pathname : "");
@@ -3513,10 +3522,14 @@ async function uninstallApp(app: string, opts: { all?: boolean } = {}) {
     }
   }
 
+  const keptEntries: DesktopEntryKind[] = [];
   if (removeWholeApp && removed.length > 0) {
+    const prefs = await readDesktopEntryPrefs();
     for (const kind of ["shortcut", "autostart"] as const) {
       const entry = desktopEntryPath(kind, appName);
-      if (entry && await removeIfPresent(entry)) removed.push(entry);
+      const gone = Boolean(entry && await removeIfPresent(entry));
+      if (gone) removed.push(entry!);
+      if (prefs[appName]?.[kind] || (kind === "shortcut" && gone && prefs[appName]?.shortcut !== false)) keptEntries.push(kind);
     }
   }
 
@@ -3527,6 +3540,9 @@ async function uninstallApp(app: string, opts: { all?: boolean } = {}) {
 
   console.log(`Uninstalled '${app}':`);
   for (const path of removed) console.log(`  removed ${path}`);
+  if (keptEntries.length > 0) {
+    console.log(`Installing '${appName}' again recreates its ${keptEntries.map((k) => desktopEntryNoun(k)).join(" and ")}; to forget: ${keptEntries.map((k) => `scoopix ${k} ${appName} --remove`).join(", ")}`);
+  }
   if (removed.some((path) => path.startsWith(BIN_DIR) || path.startsWith(DEFAULT_BIN_DIR))) {
     console.log("If Bash still tries a removed command path, clear its command cache with: hash -r");
   }
@@ -3606,17 +3622,146 @@ async function listDesktopEntries(kind: DesktopEntryKind) {
   for (const name of names.sort()) console.log(`${name.padEnd(16)} ${join(dir, Deno.build.os === "windows" ? (kind === "shortcut" ? `${name}.lnk` : `${name} (scoopix).lnk`) : `scoopix-${name}.desktop`)}`);
 }
 
-/** `scoopix shortcut` / `scoopix autostart`: add, remove, or list (no app) the user's entries. */
+/** Per app and kind: the entry to keep (with options), or false when the user turned the default shortcut off. */
+type DesktopEntryPrefs = Record<string, Partial<Record<DesktopEntryKind, { command?: string; args?: string } | false>>>;
+
+const DESKTOP_ENTRIES_FILE = () => join(STATE_DIR, "desktop-entries.json");
+
+/** The entries the user asked for, per app. Kept across uninstall, so a reinstall recreates them. */
+async function readDesktopEntryPrefs(): Promise<DesktopEntryPrefs> {
+  try {
+    return JSON.parse(await Deno.readTextFile(DESKTOP_ENTRIES_FILE())).apps ?? {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeDesktopEntryPrefs(apps: DesktopEntryPrefs) {
+  await ensureDir(STATE_DIR);
+  await Deno.writeTextFile(DESKTOP_ENTRIES_FILE(), JSON.stringify({ version: 1, apps }, null, 2) + "\n");
+}
+
+function desktopEntryLabel(kind: DesktopEntryKind): string {
+  return kind === "shortcut" ? "Start menu entry" : "Autostart at login";
+}
+
+function desktopEntryNoun(kind: DesktopEntryKind): string {
+  return kind === "shortcut" ? "Start menu entry" : "autostart entry";
+}
+
+/** `scoopix shortcut` / `scoopix autostart`: add, remove (and forget), or list (no app) the user's entries. */
 async function desktopEntry(kind: DesktopEntryKind, app: string | undefined, opts: { remove?: boolean; command?: string; args?: string } = {}) {
   if (!app) return await listDesktopEntries(kind);
   const appName = app.includes("/") ? app.split("/").pop()! : app;
   const path = desktopEntryPath(kind, appName);
   if (!path) throw new Error("no per-user Start menu folder: APPDATA is not set");
-  const label = kind === "shortcut" ? "Start menu entry" : "Autostart at login";
+  const label = desktopEntryLabel(kind);
+  const prefs = await readDesktopEntryPrefs();
   if (opts.remove) {
-    console.log(await removeIfPresent(path) ? `Removed ${label.toLowerCase()} for '${appName}': ${path}` : `No ${label.toLowerCase()} for '${appName}'.`);
+    const removed = await removeIfPresent(path);
+    const remembered = Boolean(prefs[appName]?.[kind]);
+    if (kind === "shortcut") {
+      // Desktop apps get a shortcut by default: remember that this one should not.
+      prefs[appName] = { ...prefs[appName], shortcut: false };
+    } else if (prefs[appName]) {
+      delete prefs[appName][kind];
+      if (Object.keys(prefs[appName]).length === 0) delete prefs[appName];
+    }
+    await writeDesktopEntryPrefs(prefs);
+    console.log(removed || remembered ? `Removed ${label.toLowerCase()} for '${appName}'${removed ? `: ${path}` : ""}` : `No ${label.toLowerCase()} for '${appName}'.`);
     return;
   }
+  const target = await createDesktopEntry(kind, appName, opts);
+  prefs[appName] = { ...prefs[appName], [kind]: { ...(opts.command ? { command: opts.command } : {}), ...(opts.args ? { args: opts.args } : {}) } };
+  await writeDesktopEntryPrefs(prefs);
+  console.log(`${label} for '${appName}': ${path}`);
+  console.log(`  runs ${target}${opts.args ? ` ${opts.args}` : ""}`);
+  if (kind === "autostart" && Deno.build.os === "windows") {
+    console.log(`  Turn it off with 'scoopix autostart ${appName} --remove', or in Task Manager > Startup apps.`);
+  }
+}
+
+/**
+ * True when a Windows exe carries an icon resource (RT_GROUP_ICON), which marks a desktop app such as an rbang
+ * script with //ICON or a GUI app from a bucket; command line tools usually have none.
+ */
+async function exeHasIcon(path: string): Promise<boolean> {
+  try {
+    const bytes = await Deno.readFile(path);
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (v.getUint16(0, true) !== 0x5a4d) return false;
+    const pe = v.getUint32(0x3c, true);
+    if (v.getUint32(pe, true) !== 0x4550) return false;
+    const sections = v.getUint16(pe + 6, true);
+    const optional = pe + 24;
+    const directories = optional + (v.getUint16(optional, true) === 0x20b ? 112 : 96);
+    const resourceRva = v.getUint32(directories + 2 * 8, true);
+    if (!resourceRva) return false;
+    const table = optional + v.getUint16(pe + 20, true);
+    for (let i = 0; i < sections; i++) {
+      const section = table + i * 40;
+      const size = Math.max(v.getUint32(section + 8, true), v.getUint32(section + 16, true));
+      const va = v.getUint32(section + 12, true);
+      if (resourceRva < va || resourceRva >= va + size) continue;
+      const root = v.getUint32(section + 20, true) + (resourceRva - va);
+      const named = v.getUint16(root + 12, true);
+      const ids = v.getUint16(root + 14, true);
+      for (let k = 0; k < ids; k++) {
+        const name = v.getUint32(root + 16 + (named + k) * 8, true);
+        if (name === 14) return true; // RT_GROUP_ICON
+      }
+      return false;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * After install: create the Start menu entry by default for desktop apps (an exe with an icon), unless turned off
+ * with --no-shortcut or `shortcut --remove`; recreate remembered entries; add --autostart; list them like
+ * uninstall lists what it removed; suggest autostart for desktop apps that do not have it.
+ */
+async function restoreDesktopEntries(appName: string, request: { shortcut?: boolean; autostart?: boolean } = {}) {
+  const prefs = await readDesktopEntryPrefs();
+  const saved = prefs[appName] ?? {};
+  const wanted = { ...saved };
+  if (request.shortcut === false) wanted.shortcut = false;
+  if (request.shortcut === true && !wanted.shortcut) wanted.shortcut = {};
+  if (request.autostart) wanted.autostart = wanted.autostart || {};
+  if (JSON.stringify(wanted) !== JSON.stringify(saved)) {
+    prefs[appName] = wanted;
+    await writeDesktopEntryPrefs(prefs);
+  }
+  let desktopApp = false;
+  if (Deno.build.os === "windows") {
+    const target = await desktopEntryTarget(appName).catch(() => null);
+    desktopApp = Boolean(target && /\.exe$/i.test(target) && await exeHasIcon(target));
+  }
+  const entries = {
+    shortcut: wanted.shortcut === undefined ? (desktopApp ? {} : undefined) : wanted.shortcut,
+    autostart: wanted.autostart,
+  };
+  for (const kind of ["shortcut", "autostart"] as const) {
+    const entry = entries[kind];
+    const path = desktopEntryPath(kind, appName);
+    if (!entry || !path) continue;
+    try {
+      const existed = await exists(path);
+      if (!existed) await createDesktopEntry(kind, appName, entry);
+      console.log(`  ${existed ? "kept" : "created"} ${desktopEntryNoun(kind)} ${path}`);
+    } catch (err) {
+      warn(`${desktopEntryLabel(kind)} for '${appName}' not created: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  if (desktopApp && !entries.autostart) console.log(`To start '${appName}' at login: scoopix autostart ${appName}`);
+}
+
+/** Writes the .lnk or .desktop file; returns the command it starts. */
+async function createDesktopEntry(kind: DesktopEntryKind, appName: string, opts: { command?: string; args?: string }): Promise<string> {
+  const path = desktopEntryPath(kind, appName);
+  if (!path) throw new Error("no per-user Start menu folder: APPDATA is not set");
   const target = await desktopEntryTarget(appName, opts.command);
   const args = opts.args ?? "";
   if (Deno.build.os === "windows") {
@@ -3634,11 +3779,7 @@ async function desktopEntry(kind: DesktopEntryKind, app: string | undefined, opt
       "",
     ].join("\n"));
   }
-  console.log(`${label} for '${appName}': ${path}`);
-  console.log(`  runs ${target}${args ? ` ${args}` : ""}`);
-  if (kind === "autostart" && Deno.build.os === "windows") {
-    console.log(`  Turn it off with 'scoopix autostart ${appName} --remove', or in Task Manager > Startup apps.`);
-  }
+  return target;
 }
 
 async function cleanupApp(app: string) {
@@ -5613,6 +5754,28 @@ async function testDesktopEntries() {
     for (const path of [shortcut, autostart]) {
       if (await exists(path)) throw new Error(`uninstall should remove ${path}`);
     }
+    // A reinstall recreates the remembered entries, with their arguments.
+    await ensureDir(bin);
+    await Deno.writeTextFile(exe, "demo");
+    await restoreDesktopEntries("demo");
+    for (const path of [shortcut, autostart]) {
+      if (!(await exists(path))) throw new Error(`reinstall should recreate ${path}`);
+    }
+    if (Deno.build.os !== "windows") assertIncludes(await Deno.readTextFile(autostart), "serve --quiet", "recreated autostart should keep its arguments");
+    await desktopEntry("autostart", "demo", { remove: true });
+    if (await exists(autostart) || (await readDesktopEntryPrefs()).demo?.autostart) throw new Error("--remove should delete and forget the entry");
+    // Shortcut by default only for an exe with an icon; --no-shortcut is remembered.
+    await desktopEntry("shortcut", "demo", { remove: true });
+    await restoreDesktopEntries("demo");
+    if (await exists(shortcut)) throw new Error("a removed shortcut must not come back by default");
+    await restoreDesktopEntries("demo", { shortcut: true });
+    if (!(await exists(shortcut))) throw new Error("--shortcut should create the entry");
+    if (Deno.build.os === "windows") {
+      if (await exeHasIcon(exe)) throw new Error("a file without an icon resource is not a desktop app");
+    }
+    if (installedAppName("D:/x/tool-one.rs") !== "tool-one" || installedAppName("main/micro@2.0") !== "micro") {
+      throw new Error("installedAppName should derive the app name from sources and bucket specs");
+    }
     console.log("autotest passed: desktop-entries");
   } finally {
     for (const name of names) savedEnv[name] === undefined ? Deno.env.delete(name) : Deno.env.set(name, savedEnv[name]!);
@@ -5886,6 +6049,9 @@ await new Command()
   .option("--keep-temp", "Keep extracted files in ~/.scoopix/temp/<app>")
   .option("--system", "Run system install commands after building, requires root")
   .option("--no-autoconfig", "Do not configure ~/.scoopix/bin on PATH after install")
+  .option("--shortcut", "Add a Start menu entry (default for desktop apps: an exe with an icon)")
+  .option("--no-shortcut", "Do not add a Start menu entry (remembered for reinstalls)")
+  .option("--autostart", "Also start the app at login (remembered for reinstalls)")
   .action(async (opts, app) => {
     try {
       await withInstallLock(app, async () => {
@@ -5913,6 +6079,7 @@ await new Command()
           keepTemp: opts.keepTemp,
           system: opts.system,
         });
+        await restoreDesktopEntries(installedAppName(app, opts), { shortcut: opts.shortcut, autostart: opts.autostart });
         if (opts.autoconfig) {
           await configurePath(undefined, { quietAlready: true });
         }
