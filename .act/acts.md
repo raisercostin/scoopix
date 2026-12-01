@@ -73,6 +73,7 @@
 - [ ] `act71` Replace the windowless <app>w.exe twin with a single console exe using consoleAllocationPolicy=detached on Windows 11 #status/open
 - [ ] `act72` Make reinstall accept the same spec as install (source paths and URLs) #status/open
 - [ ] `act73` Write Medium articles about scoopix, in the style of the skills CLI guide #status/open
+- [x] `act74` Keep the live source mode on reinstall and upgrade; reinstall --live/--no-live #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -330,6 +331,10 @@
 
 ### act73
 - 2026-12-01T12:41:33+02 #actor/actor01 created title="Write Medium articles about scoopix, in the style of the skills CLI guide"
+
+### act74
+- 2026-12-01T12:47:40+02 #actor/actor01 created title="Keep the live source mode on reinstall and upgrade; reinstall --live/--no-live"
+- 2026-12-01T12:47:49+02 #actor/actor01 closed reason="reinstallApp and upgradeDirectLocalSource pass live: opts.live ?? recorded sourceMode; reinstall gained --live/--no-live; verified on ownurls (keep, --no-live, --live); commit 03acbe1"
 
 ## Graph
 
