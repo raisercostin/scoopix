@@ -3513,6 +3513,13 @@ async function uninstallApp(app: string, opts: { all?: boolean } = {}) {
     }
   }
 
+  if (removeWholeApp && removed.length > 0) {
+    for (const kind of ["shortcut", "autostart"] as const) {
+      const entry = desktopEntryPath(kind, appName);
+      if (entry && await removeIfPresent(entry)) removed.push(entry);
+    }
+  }
+
   if (removed.length === 0) {
     console.error(`'${app}' is not installed.`);
     return;
@@ -3522,6 +3529,115 @@ async function uninstallApp(app: string, opts: { all?: boolean } = {}) {
   for (const path of removed) console.log(`  removed ${path}`);
   if (removed.some((path) => path.startsWith(BIN_DIR) || path.startsWith(DEFAULT_BIN_DIR))) {
     console.log("If Bash still tries a removed command path, clear its command cache with: hash -r");
+  }
+}
+
+// --- desktop integration: Start menu entry and login autostart, per user and opt-in ---
+
+type DesktopEntryKind = "shortcut" | "autostart";
+
+/**
+ * Where an entry lives. Windows: a .lnk in the user's Start menu ("Scoopix Apps" folder, like Scoop's "Scoop Apps")
+ * or in the user's Startup folder (visible and switchable in Task Manager > Startup apps; no registry). Elsewhere:
+ * XDG .desktop files in applications/ and autostart/.
+ */
+function desktopEntryPath(kind: DesktopEntryKind, appName: string): string | null {
+  if (Deno.build.os === "windows") {
+    const appData = Deno.env.get("APPDATA");
+    if (!appData) return null;
+    const programs = join(appData, "Microsoft", "Windows", "Start Menu", "Programs");
+    return kind === "shortcut" ? join(programs, "Scoopix Apps", `${appName}.lnk`) : join(programs, "Startup", `${appName} (scoopix).lnk`);
+  }
+  const dataHome = Deno.env.get("XDG_DATA_HOME") || join(USER_HOME, ".local", "share");
+  const configHome = Deno.env.get("XDG_CONFIG_HOME") || join(USER_HOME, ".config");
+  return kind === "shortcut"
+    ? join(dataHome, "applications", `scoopix-${appName}.desktop`)
+    : join(configHome, "autostart", `scoopix-${appName}.desktop`);
+}
+
+/** The command an entry starts, through `current` so upgrades and switches never break it. */
+async function desktopEntryTarget(appName: string, command?: string): Promise<string> {
+  const bin = join(APPS_DIR, appName, "current", "bin");
+  if (!(await exists(bin))) throw new Error(`'${appName}' is not installed (no ${bin})`);
+  const name = command ?? appName;
+  const candidates = Deno.build.os === "windows" ? (/\.(exe|cmd)$/i.test(name) ? [name] : [`${name}.exe`, `${name}.cmd`]) : [name];
+  for (const candidate of candidates) {
+    if (await exists(join(bin, candidate))) return join(bin, candidate);
+  }
+  throw new Error(`${appName}: no ${candidates.join(" or ")} in ${bin}; pass --command <name>`);
+}
+
+async function writeWindowsShortcut(path: string, target: string, args: string, description: string, minimized: boolean) {
+  await ensureDir(dirname(path));
+  // Values travel in the environment, so paths and arguments need no PowerShell quoting.
+  const script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SX_LNK); $s.TargetPath = $env:SX_TARGET; " +
+    "$s.Arguments = $env:SX_ARGS; $s.WorkingDirectory = $env:SX_DIR; $s.Description = $env:SX_DESC; " +
+    "$s.IconLocation = $env:SX_TARGET + ',0'; $s.WindowStyle = [int]$env:SX_STYLE; $s.Save()";
+  const result = await new Deno.Command("powershell", {
+    args: ["-NoProfile", "-NonInteractive", "-Command", script],
+    env: { SX_LNK: path, SX_TARGET: target, SX_ARGS: args, SX_DIR: USER_HOME, SX_DESC: description, SX_STYLE: minimized ? "7" : "1" },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  if (!result.success) throw new Error(`creating ${path} failed: ${new TextDecoder().decode(result.stderr).trim()}`);
+}
+
+async function listDesktopEntries(kind: DesktopEntryKind) {
+  const sample = desktopEntryPath(kind, "x");
+  if (!sample) return;
+  const dir = dirname(sample);
+  const names: string[] = [];
+  const entries: Deno.DirEntry[] = [];
+  try {
+    for await (const entry of Deno.readDir(dir)) entries.push(entry);
+  } catch {
+    // no folder yet: nothing listed
+  }
+  for (const entry of entries) {
+    const match = Deno.build.os === "windows"
+      ? entry.name.match(kind === "shortcut" ? /^(.+)\.lnk$/i : /^(.+) \(scoopix\)\.lnk$/i)
+      : entry.name.match(/^scoopix-(.+)\.desktop$/);
+    if (entry.isFile && match) names.push(match[1]);
+  }
+  if (names.length === 0) {
+    console.log(`No scoopix ${kind === "shortcut" ? "Start menu entries" : "autostart entries"} in ${dir}`);
+    return;
+  }
+  for (const name of names.sort()) console.log(`${name.padEnd(16)} ${join(dir, Deno.build.os === "windows" ? (kind === "shortcut" ? `${name}.lnk` : `${name} (scoopix).lnk`) : `scoopix-${name}.desktop`)}`);
+}
+
+/** `scoopix shortcut` / `scoopix autostart`: add, remove, or list (no app) the user's entries. */
+async function desktopEntry(kind: DesktopEntryKind, app: string | undefined, opts: { remove?: boolean; command?: string; args?: string } = {}) {
+  if (!app) return await listDesktopEntries(kind);
+  const appName = app.includes("/") ? app.split("/").pop()! : app;
+  const path = desktopEntryPath(kind, appName);
+  if (!path) throw new Error("no per-user Start menu folder: APPDATA is not set");
+  const label = kind === "shortcut" ? "Start menu entry" : "Autostart at login";
+  if (opts.remove) {
+    console.log(await removeIfPresent(path) ? `Removed ${label.toLowerCase()} for '${appName}': ${path}` : `No ${label.toLowerCase()} for '${appName}'.`);
+    return;
+  }
+  const target = await desktopEntryTarget(appName, opts.command);
+  const args = opts.args ?? "";
+  if (Deno.build.os === "windows") {
+    await writeWindowsShortcut(path, target, args, `${appName} (installed by scoopix)`, kind === "autostart");
+  } else {
+    await ensureDir(dirname(path));
+    await Deno.writeTextFile(path, [
+      "[Desktop Entry]",
+      "Type=Application",
+      `Name=${appName}`,
+      `Comment=${appName} (installed by scoopix)`,
+      `Exec="${target}"${args ? ` ${args}` : ""}`,
+      "Terminal=false",
+      ...(kind === "autostart" ? ["X-GNOME-Autostart-enabled=true"] : []),
+      "",
+    ].join("\n"));
+  }
+  console.log(`${label} for '${appName}': ${path}`);
+  console.log(`  runs ${target}${args ? ` ${args}` : ""}`);
+  if (kind === "autostart" && Deno.build.os === "windows") {
+    console.log(`  Turn it off with 'scoopix autostart ${appName} --remove', or in Task Manager > Startup apps.`);
   }
 }
 
@@ -4909,6 +5025,7 @@ const AUTOTESTS = [
   "remote-rust",
   "archives",
   "bucket-autoupdate",
+  "desktop-entries",
   "rbang-detect",
   "locks",
   "install-force",
@@ -4940,6 +5057,10 @@ async function runAutotest(test = "all") {
   }
   if (test === "bucket-autoupdate") {
     await testBucketAutoupdate();
+    return;
+  }
+  if (test === "desktop-entries") {
+    await testDesktopEntries();
     return;
   }
   if (test === "list") {
@@ -5404,6 +5525,7 @@ async function runAutotest(test = "all") {
     await testArchivePackage();
     await testBucketAutoupdate();
     testRbangDetect();
+    await testDesktopEntries();
     console.log("autotest passed");
   } finally {
     configureScoopixHome(originalHome);
@@ -5430,6 +5552,51 @@ function testRbangDetect() {
 }
 
 /** bucket autoupdate: newest version applied in place (formatting kept), pinned hash refreshed, one git commit. */
+/** shortcut/autostart: entries point at current/bin, carry the arguments, and go away on uninstall. */
+async function testDesktopEntries() {
+  status("autotest: shortcut and autostart entries");
+  const root = await Deno.makeTempDir({ prefix: "scoopix-desktop-" });
+  const originalHome = USER_HOME;
+  const names = ["APPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME"];
+  const savedEnv = Object.fromEntries(names.map((name) => [name, Deno.env.get(name)]));
+  try {
+    configureScoopixHome(join(root, "home"));
+    Deno.env.set("APPDATA", join(root, "appdata"));
+    Deno.env.set("XDG_DATA_HOME", join(root, "data"));
+    Deno.env.set("XDG_CONFIG_HOME", join(root, "config"));
+    const bin = join(APPS_DIR, "demo", "current", "bin");
+    await ensureDir(bin);
+    const exe = join(bin, Deno.build.os === "windows" ? "demo.exe" : "demo");
+    await Deno.writeTextFile(exe, "demo");
+    await desktopEntry("shortcut", "demo");
+    await desktopEntry("autostart", "demo", { args: "serve --quiet" });
+    const shortcut = desktopEntryPath("shortcut", "demo")!;
+    const autostart = desktopEntryPath("autostart", "demo")!;
+    for (const path of [shortcut, autostart]) {
+      if (!(await exists(path))) throw new Error(`desktop entry should exist: ${path}`);
+    }
+    if (Deno.build.os === "windows") {
+      const read = await new Deno.Command("powershell", {
+        args: ["-NoProfile", "-NonInteractive", "-Command", "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SX_LNK); $s.TargetPath + '|' + $s.Arguments"],
+        env: { SX_LNK: autostart },
+        stdout: "piped",
+      }).output();
+      assertIncludes(new TextDecoder().decode(read.stdout), `${exe}|serve --quiet`, "autostart .lnk should run current/bin with the arguments");
+    } else {
+      assertIncludes(await Deno.readTextFile(autostart), `Exec="${exe}" serve --quiet`, "autostart .desktop should run current/bin with the arguments");
+    }
+    await uninstallApp("demo");
+    for (const path of [shortcut, autostart]) {
+      if (await exists(path)) throw new Error(`uninstall should remove ${path}`);
+    }
+    console.log("autotest passed: desktop-entries");
+  } finally {
+    for (const name of names) savedEnv[name] === undefined ? Deno.env.delete(name) : Deno.env.set(name, savedEnv[name]!);
+    configureScoopixHome(originalHome);
+    await Deno.remove(root, { recursive: true }).catch(() => {});
+  }
+}
+
 async function testBucketAutoupdate() {
   status("autotest: bucket autoupdate bumps versions, refreshes hashes, and commits");
   const root = await Deno.makeTempDir({ prefix: "scoopix-autoupdate-" });
@@ -5842,6 +6009,32 @@ await new Command()
       await cleanupApp(app);
     } catch (err) {
       error(`Cleanup failed: ${app}`);
+      console.error(`Reason: ${err instanceof Error ? err.message : String(err)}`);
+      Deno.exit(1);
+    }
+  })
+  .command("shortcut [app:string]", "Add a Start menu entry for an installed app (per user); without app, list them")
+  .option("--remove", "Remove the entry")
+  .option("--command <name:string>", "Command in the app's bin to start (default: the app name)")
+  .option("--args <args:string>", "Arguments for the command")
+  .action(async (opts, app) => {
+    try {
+      await desktopEntry("shortcut", app, opts);
+    } catch (err) {
+      error(`Shortcut failed${app ? `: ${app}` : ""}`);
+      console.error(`Reason: ${err instanceof Error ? err.message : String(err)}`);
+      Deno.exit(1);
+    }
+  })
+  .command("autostart [app:string]", "Start an installed app at login (per user, no registry); without app, list them")
+  .option("--remove", "Stop starting it at login")
+  .option("--command <name:string>", "Command in the app's bin to start (default: the app name)")
+  .option("--args <args:string>", "Arguments for the command")
+  .action(async (opts, app) => {
+    try {
+      await desktopEntry("autostart", app, opts);
+    } catch (err) {
+      error(`Autostart failed${app ? `: ${app}` : ""}`);
       console.error(`Reason: ${err instanceof Error ? err.message : String(err)}`);
       Deno.exit(1);
     }

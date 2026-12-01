@@ -192,6 +192,27 @@ hash -r
 
 `install` also notes other commands with the same name on PATH. If the scoopix one comes first, Bash may still run the other one from its cache until you run `hash -r`. If the other one comes first on PATH, it wins until you move `~/.scoopix/bin` earlier.
 
+### Start menu entry and autostart
+
+Both are opt-in, per user, and removed by `uninstall`. They need no admin rights, no registry and no service:
+
+```bash
+scoopix shortcut ownurls                 # Start menu entry (search, pin to Start or taskbar)
+scoopix autostart ownurls                # start at login
+scoopix autostart ownurls --args "serve" # with arguments
+scoopix autostart ownurls --remove       # stop it; also: Task Manager > Startup apps
+scoopix shortcut                         # list the entries (autostart likewise)
+```
+
+On Windows each one is a single `.lnk` file:
+
+- the Start menu entry is in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Scoopix Apps\`;
+- autostart is `<app> (scoopix).lnk` in the user's Startup folder, which starts the app minimized so a console app doesn't flash a window at login.
+
+Both point at `apps/<app>/current/bin/<app>.exe`, so they keep working after `upgrade` and `switch`, and they show the exe's own icon. A Rust script built with rbang gets one from an `//ICON` directive (inline SVG or a file). `--command <name>` picks another command from the app's `bin`.
+
+On Linux the same commands write XDG files: `~/.local/share/applications/scoopix-<app>.desktop` and `~/.config/autostart/scoopix-<app>.desktop`.
+
 ### Direct Installs
 
 Apps installed without a bucket, from a local source file or from a URL, are owned by `direct/<name>`, for example `direct/rbang`. Bucket installs are owned by their bucket, such as `main/sudo`. `scoopix list` shows the source file or URL of each installed app. The older owner names `local/<name>` and `source/<name>` are still accepted in commands and are rewritten to `direct/<name>` automatically. The bucket names `direct`, `local`, and `source` are reserved.
