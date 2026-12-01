@@ -65,6 +65,7 @@
 - [x] `act60` Accept MSYS /d/... paths for local sources and buckets on Windows #status/closed
 - [x] `act62` ~~Recommended plan (2026-11-30)~~ ## #status/deleted
 - [x] `act65` Autoupdate commits use Conventional Commits: chore(<app>): update to <version> #status/closed
+- [x] `act66` Add shortcut and autostart commands for per-user Start menu and login entries #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -293,6 +294,10 @@
 ### act65
 - 2026-11-30T21:07:15+02 #actor/actor01 created title="Autoupdate commits use Conventional Commits: chore(<app>): update to <version>"
 - 2026-11-30T21:07:15+02 #actor/actor01 closed reason="bucketAutoupdate commits chore(<app>): update to <version>; autotest asserts it; README updated"
+
+### act66
+- 2026-12-01T11:21:41+02 #actor/actor01 created title="Add shortcut and autostart commands for per-user Start menu and login entries"
+- 2026-12-01T11:21:42+02 #actor/actor01 closed reason="scoopix shortcut|autostart [app] with --remove, --command, --args; Windows .lnk via WScript.Shell, XDG .desktop elsewhere; uninstall removes them; autotest desktop-entries"
 
 ## Graph
 
