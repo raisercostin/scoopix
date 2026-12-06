@@ -607,5 +607,41 @@
       "args": ["--version"],
       "match": "rsync  version"
     }
+  },
+  "ipatool": {
+    "version": "2.8.1",
+    "description": "Search and download app packages (ipa files) from the iOS App Store",
+    "homepage": "https://github.com/majd/ipatool",
+    "license": "MIT",
+    "type": "bin",
+    "notes": "Log in once with the Apple ID that bought the apps: ipatool auth login -e <apple-id>",
+    "versionsFinder": {
+      "url": "https://api.github.com/repos/majd/ipatool/releases",
+      "type": "github-releases",
+      "pattern": "^v?(\\d+\\.\\d+\\.\\d+)$"
+    },
+    "healthcheck": {
+      "command": "{target}",
+      "args": [
+        "--version"
+      ],
+      "match": "{version}"
+    },
+    "arch": {
+      "windows-x86_64": {
+        "url": "https://github.com/majd/ipatool/releases/download/v2.8.1/ipatool-2.8.1-windows-amd64.tar.gz",
+        "sha256": "a8ccd8075bc083f99caa49976997860ba5e0e3e8f76b450360cd805262542e97",
+        "extract": "tar.gz",
+        "bin": "bin/ipatool-2.8.1-windows-amd64.exe",
+        "shim": "ipatool"
+      },
+      "windows-aarch64": {
+        "url": "https://github.com/majd/ipatool/releases/download/v2.8.1/ipatool-2.8.1-windows-arm64.tar.gz",
+        "sha256": "60cce6a66d7ad5f3bf2e301a8fc8b8dc74a406d5bcc15496398a8f997854fcad",
+        "extract": "tar.gz",
+        "bin": "bin/ipatool-2.8.1-windows-arm64.exe",
+        "shim": "ipatool"
+      }
+    }
   }
 }
