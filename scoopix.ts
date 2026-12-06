@@ -2314,8 +2314,10 @@ function resolveShimNames(
     const existing = keepExisting
       ? existingShims.find((state) => basename(state.target) === basename(binName))?.name
       : undefined;
+    // A manifest `shim` is named like `--as`: on Windows an .exe target keeps .exe, or native programs can't start it.
+    const requested = installOpts.as ?? infoObj.shim;
     const baseName = index === 0
-      ? existing ?? (installOpts.as ? requestedShimName(installOpts.as, binName) : infoObj.shim ?? shimNameFromBin(binName))
+      ? existing ?? (requested ? requestedShimName(requested, binName) : shimNameFromBin(binName))
       : shimNameFromBin(binName);
     const shimName = `${prefix}${baseName}`;
     assertSafeShimName(shimName, index === 0 && installOpts.as ? "--as" : "--shim-prefix");
