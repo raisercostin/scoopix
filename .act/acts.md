@@ -81,6 +81,7 @@
 - [x] `act79` Choose what install does when a command name is already on PATH #status/closed
 - [x] `act80` Three ways to install: bucket, bucketless (peer to peer), bucket plus upstream updates #status/closed
 - [ ] `act81` Keep app data with the install (Scoop persist) for apps like SimpleX #status/open
+- [x] `act82` README quick start: Deno, then one line; what main installs today #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -368,6 +369,10 @@
 
 ### act81
 - 2026-12-20T16:24:49+02 #actor/actor01 created title="Keep app data with the install (Scoop persist) for apps like SimpleX"
+
+### act82
+- 2026-12-20T16:28:21+02 #actor/actor01 created title="README quick start: Deno, then one line; what main installs today"
+- 2026-12-20T16:28:26+02 #actor/actor01 closed reason="done"
 
 ## Graph
 
