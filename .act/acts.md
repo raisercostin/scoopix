@@ -75,10 +75,12 @@
 - [ ] `act73` Write Medium articles about scoopix, in the style of the skills CLI guide #status/open
 - [x] `act74` Keep the live source mode on reinstall and upgrade; reinstall --live/--no-live #status/closed
 - [ ] `act75` build Go tools from source (local go, --approve-go-build), first ipatool-src #status/open
-- [ ] `act76` Add simplex to the raisercostin scoop bucket #status/open
+- [x] `act76` Add simplex to the raisercostin scoop bucket #status/closed
 - [x] `act77` Install Windows .msi packages, from a bucket entry or a bare url/file #status/closed
   - [ ] `act78` Say when a bare .msi url install is pinned and a bucket entry could upgrade it #status/open
 - [x] `act79` Choose what install does when a command name is already on PATH #status/closed
+- [x] `act80` Three ways to install: bucket, bucketless (peer to peer), bucket plus upstream updates #status/closed
+- [ ] `act81` Keep app data with the install (Scoop persist) for apps like SimpleX #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -346,6 +348,7 @@
 
 ### act76
 - 2026-12-20T15:45:32+02 #actor/actor01 created title="Add simplex to the raisercostin scoop bucket"
+- 2026-12-20T16:24:49+02 #actor/actor01 closed reason="done: raiser-scoop-bucket bucket/simplex.json 7.1.10 (3ea3c7b), tested install, launch, uninstall"
 
 ### act77
 - 2026-12-20T15:50:18+02 #actor/actor01 created title="Install Windows .msi packages, from a bucket entry or a bare url/file"
@@ -358,6 +361,13 @@
 ### act79
 - 2026-12-20T15:58:25+02 #actor/actor01 created title="Choose what install does when a command name is already on PATH"
 - 2026-12-20T15:58:33+02 #actor/actor01 closed reason="done: --on-collision warn|fail|alias, --alias, autotest path-collisions"
+
+### act80
+- 2026-12-20T16:24:47+02 #actor/actor01 created title="Three ways to install: bucket, bucketless (peer to peer), bucket plus upstream updates"
+- 2026-12-20T16:24:56+02 #actor/actor01 closed reason="done: README three ways, GitHub release bucketless upgrade, sha256 pin fix"
+
+### act81
+- 2026-12-20T16:24:49+02 #actor/actor01 created title="Keep app data with the install (Scoop persist) for apps like SimpleX"
 
 ## Graph
 
