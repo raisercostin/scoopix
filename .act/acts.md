@@ -75,6 +75,7 @@
 - [ ] `act73` Write Medium articles about scoopix, in the style of the skills CLI guide #status/open
 - [x] `act74` Keep the live source mode on reinstall and upgrade; reinstall --live/--no-live #status/closed
 - [ ] `act75` build Go tools from source (local go, --approve-go-build), first ipatool-src #status/open
+- [ ] `act76` Add simplex to the raisercostin scoop bucket #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -339,6 +340,9 @@
 
 ### act75
 - 2026-12-06T15:45:46+02 #actor/actor01 created title="build Go tools from source (local go, --approve-go-build), first ipatool-src"
+
+### act76
+- 2026-12-20T15:45:32+02 #actor/actor01 created title="Add simplex to the raisercostin scoop bucket"
 
 ## Graph
 
