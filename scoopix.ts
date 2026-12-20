@@ -165,11 +165,17 @@ export interface ScoopixArchiveFields {
   pathPrepend?: Record<string, string[]>;
 }
 
+/**
+ * How a `url` download is unpacked. `msi` (Windows) unpacks like Scoop: `msiexec /a` copies the files out of the
+ * package without installing it, so nothing is registered in Windows and uninstall only removes the folder.
+ */
+export type ScoopixExtract = "zip" | "tar.gz" | "tgz" | "tar.zst" | "msi";
+
 export interface ScoopixArchEntry extends ScoopixArchiveFields {
   url?: string;
   /** Pinned sha256 of the `url` download, verified on every install (cached or fresh). */
   sha256?: string;
-  extract?: "zip" | "tar.gz" | "tgz" | "tar.zst";
+  extract?: ScoopixExtract;
   extractRoot?: string;
   bin: ScoopixBinary;
   shim?: string;
@@ -231,7 +237,7 @@ export interface ScoopixApp extends ScoopixArchiveFields {
   ref?: string;
   path?: string;
   urls?: string[];
-  extract?: "zip" | "tar.gz" | "tgz" | "tar.zst";
+  extract?: ScoopixExtract;
   extractRoot?: string;
   bin?: ScoopixBinary;
   shim?: string;
@@ -1810,7 +1816,7 @@ async function upgradeApps(app?: string, opts: any = {}) {
 async function downloadAndInstall(
   url: string,
   dest: string,
-  extract?: "zip" | "tar.gz" | "tgz" | "tar.zst",
+  extract?: ScoopixExtract,
   bin?: ScoopixBinary,
   opts: {
     keepTemp?: boolean;
@@ -1826,7 +1832,7 @@ async function downloadAndInstall(
 ) {
   const appName = opts.appName ?? basename(dest);
   const versionPart = opts.version ?? basename(dirname(dirname(dest)));
-  const ext = extract === "zip" ? "zip" : extract === "tar.zst" ? "tar.zst" : "tar.gz";
+  const ext = extract === "zip" || extract === "msi" || extract === "tar.zst" ? extract : "tar.gz";
   const cacheFile = join(CACHE_DIR, `${appName}#${versionPart}.${ext}`);
   const tempDir = join(TEMP_DIR, appName);
 
@@ -1873,6 +1879,8 @@ async function downloadAndInstall(
       if (code !== 0) {
         throw new Error(`unzip extraction failed for ${url}: ${new TextDecoder().decode(stderr).trim()}`);
       }
+    } else if (extract === "msi") {
+      await extractMsi(cacheFile, tempDir);
     }
     status(`[extract] completed ${tempDir}`);
 
@@ -2098,6 +2106,154 @@ function decompressArchive(bytes: Uint8Array, url: string, extract?: string): Ui
   if (kind === "tar.zst") return new Uint8Array(zlib.zstdDecompressSync(bytes));
   if (kind === "tar.gz" || kind === "tgz") return new Uint8Array(zlib.gunzipSync(bytes));
   throw new Error(`archives support tar.zst and tar.gz; cannot extract ${url}`);
+}
+
+/**
+ * Unpacks an .msi into `dir` the way Scoop does: an administrative install (`msiexec /a`) copies the files out of
+ * the package without running it, so nothing is registered in Windows (no Programs entry, no registry keys).
+ */
+async function extractMsi(file: string, dir: string) {
+  if (Deno.build.os !== "windows") throw new Error(`MSI packages unpack only on Windows (msiexec): ${file}`);
+  await ensureDir(dir);
+  const result = await new Deno.Command("msiexec", {
+    args: ["/a", file, "/qn", "/norestart", `TARGETDIR=${dir}`],
+    stdout: "null",
+    stderr: "null",
+  }).output();
+  // 3010: done, a reboot is suggested (not needed for an administrative install).
+  if (result.code !== 0 && result.code !== 3010) {
+    const hint = result.code === 112 ? " (disk full: Windows Installer also needs free space on the system drive)"
+      : result.code === 1620 ? " (not a valid MSI package: a cut download?)" : "";
+    throw new Error(`msiexec /a failed for ${file} with exit code ${result.code}${hint}`);
+  }
+  // The administrative install also leaves a copy of the package in the target folder.
+  await Deno.remove(join(dir, basename(file))).catch(() => {});
+}
+
+/** ProductName, ProductVersion and Manufacturer from the MSI Property table (Windows Installer COM). */
+async function msiProperties(file: string): Promise<Record<string, string>> {
+  const script = "$i = New-Object -ComObject WindowsInstaller.Installer; " +
+    "$db = $i.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $i, @($env:SX_MSI, 0)); " +
+    "$v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @(\"SELECT Property, Value FROM Property\")); " +
+    "$v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null) | Out-Null; $p = @{}; " +
+    "while ($r = $v.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $v, $null)) { " +
+    "$k = $r.GetType().InvokeMember('StringData', 'GetProperty', $null, $r, @(1)); " +
+    "if ($k -in 'ProductName', 'ProductVersion', 'Manufacturer') { $p[$k] = $r.GetType().InvokeMember('StringData', 'GetProperty', $null, $r, @(2)) } }; " +
+    "$p | ConvertTo-Json -Compress";
+  const result = await new Deno.Command("powershell", {
+    args: ["-NoProfile", "-NonInteractive", "-Command", script],
+    env: { SX_MSI: file },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  if (!result.success) {
+    throw new Error(`reading MSI properties of ${file} failed: ${new TextDecoder().decode(result.stderr).trim()}`);
+  }
+  return JSON.parse(new TextDecoder().decode(result.stdout).trim() || "{}");
+}
+
+/**
+ * Name and version for a bare .msi url or file: `--name`, else the MSI ProductName (`SimpleX` -> `simplex`), else
+ * the file name without os/arch words; the version is ProductVersion, else a version in the url, else 0.0.0.
+ */
+function msiAppIdentity(source: string, props: Record<string, string>, name?: string): { appName: string; version: string } {
+  const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9.]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
+  const fileName = basename(source.replace(/[?#].*$/, "")).replace(/\.msi$/i, "");
+  const fromFile = slug(fileName.replace(/[-_.](?:windows|win(?:32|64)?|x86_64|x64|amd64|x86|arm64|setup|installer|v?\d+(?:\.\d+)+)(?=[-_.]|$)/gi, ""));
+  const appName = name ?? (slug(props.ProductName ?? "") || fromFile || "app");
+  const version = /^\d+(?:\.\d+)*$/.test(props.ProductVersion ?? "") ? props.ProductVersion
+    : source.match(/(?:^|[\/_-])v?(\d+(?:\.\d+)+)(?=[\/_-]|\.msi|$)/i)?.[1] ?? "0.0.0";
+  return { appName, version };
+}
+
+/** Relative paths of the .exe files under `dir`, at most `depth` folders deep. */
+async function listExes(dir: string, depth = 3, prefix = ""): Promise<string[]> {
+  const found: string[] = [];
+  for await (const entry of Deno.readDir(join(dir, prefix))) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isFile && /\.exe$/i.test(entry.name)) found.push(rel);
+    else if (entry.isDirectory && depth > 0) found.push(...await listExes(dir, depth - 1, rel));
+  }
+  return found;
+}
+
+/**
+ * The program a desktop package starts: the shallowest .exe that is not an uninstaller, updater or helper,
+ * preferring one named like the app. Null when the package has no such exe.
+ */
+function pickMainExe(exes: string[], appName: string): string | null {
+  const helper = /^(?:unins.*|uninstall.*|update.*|squirrel|crashpad.*|crash_?handler.*|elevate|notification_helper)\.exe$/i;
+  const named = (path: string) => basename(path).replace(/\.exe$/i, "").toLowerCase() === appName.toLowerCase() ? 0 : 1;
+  const candidates = exes.filter((path) => !helper.test(basename(path)))
+    .sort((a, b) => a.split("/").length - b.split("/").length || named(a) - named(b) || a.localeCompare(b));
+  return candidates[0] ?? null;
+}
+
+/**
+ * `scoopix install <url or file>.msi`: what Scoop does for a manifest with an .msi url, with the manifest guessed.
+ * Unpacks with `msiexec /a`, keeps the main program's folder as `<version>/bin`, links the shim, records the
+ * download hash. Returns the app name (for the Start menu entry).
+ */
+async function installDirectMsi(source: string, opts: any): Promise<string> {
+  const remote = /^https?:\/\//i.test(source);
+  const local = remote ? null : await Deno.realPath(source).catch(() => null);
+  if (!remote && !local) throw new Error(`MSI package not found: ${source}`);
+  let file = local!;
+  if (remote) {
+    // The url, not only the file name, keys the cache: many projects use the same name for every release.
+    const key = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source))).slice(0, 12);
+    file = join(CACHE_DIR, "msi", `${key}-${basename(new URL(source).pathname)}`);
+    await downloadFile(source, file, { force: opts.ignoreDownloadCache, label: basename(file), aria2: opts.aria2 });
+  }
+  const sha256 = await sha256File(file);
+  if (opts.sha256 && opts.sha256.toLowerCase() !== sha256) {
+    throw new Error(`sha256 mismatch for ${source}: expected ${opts.sha256}, got ${sha256}`);
+  }
+  const props = await msiProperties(file);
+  const { appName, version } = msiAppIdentity(source, props, opts.name);
+  assertSafeShimName(appName, "--name");
+  const packageId = `${DIRECT_OWNER}/${appName}`;
+  await assertAppAvailable(appName, packageId, version, opts);
+  const versionDir = join(APPS_DIR, appName, version);
+  const appDir = join(versionDir, "bin");
+  const previous = await readAppState(appName);
+  const provenance = {
+    sourceType: remote ? "url" : "direct",
+    // directSourceUrl / sourceFile let upgrade and reinstall fetch the same package again.
+    ...(remote ? { url: source, directSourceUrl: source } : { sourceFile: local }),
+    downloadSha256: sha256,
+    extract: "msi",
+    msi: props,
+  };
+
+  let binName = typeof previous?.provenance?.bin === "string" && previous.owner === packageId && previous.version === version
+    ? previous.provenance.bin as string
+    : "";
+  if (!binName || opts.ignoreDownloadCache || !(await exists(join(appDir, binName)))) {
+    const tempDir = join(TEMP_DIR, appName);
+    await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+    status(`[extract] msi ${file} -> ${tempDir}`);
+    await extractMsi(file, tempDir);
+    const main = pickMainExe(await listExes(tempDir), appName);
+    if (!main) throw new Error(`${source}: no program (.exe) found in the MSI; use a bucket manifest with 'bin'`);
+    const root = dirname(main);
+    status(`[install] ${props.ProductName ?? appName} ${version}: ${main}; copying ${root === "." ? "the package" : root} -> ${appDir}`);
+    await Deno.remove(versionDir, { recursive: true }).catch(() => {});
+    await copyTree(join(tempDir, ...root.split("/")), appDir);
+    binName = basename(main);
+    if (!opts.keepTemp) await Deno.remove(tempDir, { recursive: true }).catch(() => {});
+  }
+  const fullProvenance = { ...provenance, bin: binName, artifactSha256: await sha256File(join(appDir, binName)) };
+  const [shimName] = resolveShimNames([binName], { version, shim: appName } as ScoopixApp, opts, await ownedShimStates(packageId));
+  if (await isAppLinked(appName, version, binName, shimName)) {
+    await writeAppState(appName, packageId, version, fullProvenance);
+    console.log(`Already installed: ${packageId}:${version}.`);
+  } else {
+    await linkAppBinaries(packageId, appName, version, binName, shimName, fullProvenance);
+    await removeObsoleteOwnedShims(packageId, new Set([shimName]));
+  }
+  if (!opts.suppressOutput) await printShadowedCommandHints([shimName]);
+  return appName;
 }
 
 function assertSafeEnvDefault(name: string, value: string, appName: string) {
@@ -2975,12 +3131,14 @@ async function installDenoSource(source: string, opts: any) {
   if (!opts.suppressOutput) await printShadowedCommandHints(names);
 }
 
-async function installApp(app: string, opts: any = {}) {
+/** Installs `app`; returns the installed app name when it comes from the package itself (an .msi ProductName). */
+async function installApp(app: string, opts: any = {}): Promise<string | void> {
   app = nativeLocalPath(app);
   if (/\.(?:ts|tsx|js|jsx|mts|mjs)(?:[?#].*)?$/i.test(app)) {
     await installDenoSource(app, opts);
     return;
   }
+  if (/\.msi(?:[?#].*)?$/i.test(app)) return await installDirectMsi(app, opts);
   info(`installApp called with app='${app}'`);
   const installOpts = { ...opts, requestedApp: opts.requestedApp ?? app };
   const parsed = directRemoteRustSourceApp(app, opts) ? { app, version: undefined } : parseVersionedAppSpec(app);
@@ -5875,6 +6033,15 @@ async function testDesktopEntries() {
     if (installedAppName("D:/x/tool-one.rs") !== "tool-one" || installedAppName("main/micro@2.0") !== "micro") {
       throw new Error("installedAppName should derive the app name from sources and bucket specs");
     }
+    const msiUrl = "https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.7/simplex-desktop-windows-x86_64.msi";
+    const fromProps = msiAppIdentity(msiUrl, { ProductName: "SimpleX", ProductVersion: "7.1.7" });
+    const fromUrl = msiAppIdentity(msiUrl, {});
+    if (fromProps.appName !== "simplex" || fromProps.version !== "7.1.7" || fromUrl.appName !== "simplex-desktop" || fromUrl.version !== "7.1.7") {
+      throw new Error(`msiAppIdentity: got ${JSON.stringify([fromProps, fromUrl])}`);
+    }
+    if (msiAppIdentity(msiUrl, { ProductName: "SimpleX" }, "chat").appName !== "chat") throw new Error("msiAppIdentity should honor --name");
+    const main = pickMainExe(["SimpleX/runtime/bin/java.exe", "SimpleX/unins000.exe", "Tools/x.exe", "SimpleX/SimpleX.exe"], "simplex");
+    if (main !== "SimpleX/SimpleX.exe") throw new Error(`pickMainExe should pick the app's own exe, got ${main}`);
     console.log("autotest passed: desktop-entries");
   } finally {
     for (const name of names) savedEnv[name] === undefined ? Deno.env.delete(name) : Deno.env.set(name, savedEnv[name]!);
@@ -6142,7 +6309,7 @@ await new Command()
   .option("--approve-rustc-build", "Allow compiling downloaded Rust source with local rustc")
   .option("--live", "Record a direct local source as live-followed for upgrade refreshes")
   .option("--as <name:string>", "Install the primary command shim under this name")
-  .option("--name <name:string>", "Set the app identity for direct local source installs")
+  .option("--name <name:string>", "Set the app identity for direct source and .msi installs")
   .option("--shim-prefix <prefix:string>", "Prefix all installed command shim names")
   .option("--aria2", "Use aria2c for HTTP(S) downloads instead of the built-in downloader")
   .option("--keep-temp", "Keep extracted files in ~/.scoopix/temp/<app>")
@@ -6164,7 +6331,7 @@ await new Command()
           console.error(`  ${SCOOPIX_SYSTEM_COMMAND} install ${app} --system`);
           Deno.exit(1);
         }
-        await installApp(app, {
+        const installedName = await installApp(app, {
           ignoreBuildCache: opts.force || opts.ignoreBuildCache,
           ignoreDownloadCache: opts.force || opts.ignoreDownloadCache,
           forceArtifactBuild: opts.force || opts.forceArtifactBuild,
@@ -6178,7 +6345,7 @@ await new Command()
           keepTemp: opts.keepTemp,
           system: opts.system,
         });
-        await restoreDesktopEntries(installedAppName(app, opts), { shortcut: opts.shortcut, autostart: opts.autostart });
+        await restoreDesktopEntries(installedName || installedAppName(app, opts), { shortcut: opts.shortcut, autostart: opts.autostart });
         if (opts.autoconfig) {
           await configurePath(undefined, { quietAlready: true });
         }

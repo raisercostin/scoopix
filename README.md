@@ -223,6 +223,26 @@ On Linux the same commands write XDG files: `~/.local/share/applications/scoopix
 
 Apps installed without a bucket, from a local source file or from a URL, are owned by `direct/<name>`, for example `direct/rbang`. Bucket installs are owned by their bucket, such as `main/sudo`. `scoopix list` shows the source file or URL of each installed app. The older owner names `local/<name>` and `source/<name>` are still accepted in commands and are rewritten to `direct/<name>` automatically. The bucket names `direct`, `local`, and `source` are reserved.
 
+### Windows .msi packages
+
+```bash
+scoopix install main/simplex   # bucket entry: pinned sha256, upgrades find new releases
+scoopix install https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.7/simplex-desktop-windows-x86_64.msi
+scoopix install ./some-app.msi --name some-app
+```
+
+Like Scoop, scoopix never runs the installer. `msiexec /a` (an administrative install) only copies the files out of the package into `apps/<name>/<version>/bin`. Nothing is registered in Windows: no Programs and Features entry, no registry keys, no admin rights. `scoopix uninstall` just removes the folder, the shim and the Start menu entry. App data such as `%APPDATA%\<App>` is left alone.
+
+For a bare `.msi` url or file, scoopix guesses what a manifest would say:
+- the name is the MSI ProductName (`SimpleX` -> `simplex`), or `--name`;
+- the version is the ProductVersion, else the version in the url;
+- the program is the shallowest `.exe` that is not an uninstaller or updater, and its folder becomes `bin`;
+- the shim is named after the app, and a desktop app gets a Start menu entry.
+
+The download's sha256 is recorded. A bucket manifest uses `"extract": "msi"` with `extractRoot` and `bin`, like a zip.
+
+Prefer the bucket entry when there is one: the url of a bare `.msi` usually pins a release (`.../v7.1.7/...`), so `scoopix upgrade` downloads that same file again and never finds a newer version.
+
 ### Local Deno Scripts
 
 ```bash
