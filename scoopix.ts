@@ -2213,6 +2213,12 @@ async function installDirectMsi(source: string, opts: any): Promise<string> {
   const { appName, version } = msiAppIdentity(source, props, opts.name);
   assertSafeShimName(appName, "--name");
   const packageId = `${DIRECT_OWNER}/${appName}`;
+  const command = opts.as ?? appName;
+  assertSafeShimName(command, "--as");
+  const launchers = launcherNames(command);
+  const shimNames = launchers.map((name) => `${opts.shimPrefix ?? ""}${name}`);
+  const aliases = await requestedAliases(appName, packageId, opts);
+  await checkPathCollisions(shimNames, { ...opts, alias: opts.alias ?? aliases[0] });
   await assertAppAvailable(appName, packageId, version, opts);
   const versionDir = join(APPS_DIR, appName, version);
   const appDir = join(versionDir, "bin");
@@ -2243,21 +2249,24 @@ async function installDirectMsi(source: string, opts: any): Promise<string> {
     binName = basename(main);
     if (!opts.keepTemp) await Deno.remove(tempDir, { recursive: true }).catch(() => {});
   }
-  const fullProvenance = { ...provenance, bin: binName, artifactSha256: await sha256File(join(appDir, binName)) };
+  const fullProvenance = {
+    ...provenance,
+    bin: binName,
+    artifactSha256: await sha256File(join(appDir, binName)),
+    ...(aliases.length ? { aliases } : {}),
+  };
   // Launchers, not a symlink to the exe: see msiCommand in installApp.
-  const command = opts.as ?? appName;
-  assertSafeShimName(command, "--as");
   await writeLaunchers(appDir, command, join(appDir, binName), {}, {}, [], appDir, appName);
-  const launchers = launcherNames(command);
-  const shimNames = launchers.map((name) => `${opts.shimPrefix ?? ""}${name}`);
   if (await isAppLinked(appName, version, launchers[0], shimNames[0])) {
     await writeAppState(appName, packageId, version, fullProvenance);
+    if (opts.alias) await linkAliases(packageId, appName, version, launchers, aliases, fullProvenance);
     console.log(`Already installed: ${packageId}:${version}.`);
   } else {
     for (const [index, launcher] of launchers.entries()) {
       await linkAppBinaries(packageId, appName, version, launcher, shimNames[index], fullProvenance);
     }
-    await removeObsoleteOwnedShims(packageId, new Set(shimNames));
+    const linkedAliases = await linkAliases(packageId, appName, version, launchers, aliases, fullProvenance);
+    await removeObsoleteOwnedShims(packageId, new Set([...shimNames, ...linkedAliases]));
   }
   if (!opts.suppressOutput) await printShadowedCommandHints(shimNames);
   return appName;
@@ -3103,6 +3112,8 @@ async function installDenoSource(source: string, opts: any) {
   assertSafeShimName(command, "--as/--shim-prefix");
   const names = Deno.build.os === "windows" ? [command, `${command}.cmd`] : [command];
   const versionDir = join(APPS_DIR, appName, version);
+  const aliases = await requestedAliases(appName, owner, opts);
+  await checkPathCollisions(names, { ...opts, alias: opts.alias ?? aliases[0] });
   await assertAppAvailable(appName, owner, version, opts);
   for (const name of names) {
     await assertShimAvailable(name, join(BIN_DIR, name), owner, version, appName, join(versionDir, "bin", name));
@@ -3127,6 +3138,7 @@ async function installDenoSource(source: string, opts: any) {
     sourceFile: remote ? undefined : sourceFile, url: remote ? source : undefined,
     sourceSha256: hash, builder: "deno", deno: Deno.version.deno,
     commandName: command, buildTime: new Date().toISOString(),
+    ...(aliases.length ? { aliases } : {}),
   };
   for (const name of names) {
     if (!(await exists(join(versionDir, "bin", name)))) {
@@ -3134,7 +3146,8 @@ async function installDenoSource(source: string, opts: any) {
     }
   }
   for (const name of names) await linkAppBinaries(owner, appName, version, name, name, provenance);
-  await removeObsoleteOwnedShims(owner, new Set(names));
+  const linkedAliases = await linkAliases(owner, appName, version, names, aliases, provenance);
+  await removeObsoleteOwnedShims(owner, new Set([...names, ...linkedAliases]));
   if (!opts.suppressOutput) await printShadowedCommandHints(names);
 }
 
@@ -3244,6 +3257,9 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
   const shimNames = resolveShimNames(binNames, infoObj, installOpts, await ownedShimStates(packageId));
   const binName = binNames[0];
   const shimName = shimNames[0];
+  const aliases = await requestedAliases(appName, packageId, installOpts);
+  await checkPathCollisions(shimNames, { ...installOpts, alias: installOpts.alias ?? aliases[0] });
+  const withAliases = (value?: Record<string, unknown>) => aliases.length ? { ...(value ?? {}), aliases } : value;
   await assertAppAvailable(appName, packageId, version, installOpts);
   const { appDir, dest } = await prepareAppDirectories(appName, version, binName);
   const canUseInstalled = !installOpts.ignoreBuildCache && !installOpts.ignoreDownloadCache;
@@ -3269,11 +3285,13 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
       // Re-running install with or without --live switches the recorded source mode.
       cachedProvenance = { ...cachedProvenance, sourceMode: installOpts.localSource.live ? "live" : undefined };
     }
+    cachedProvenance = withAliases(cachedProvenance);
     if (await isAppLinked(appName, version, binName, shimName)) {
       const shimTarget = join(APPS_DIR, appName, "current", "bin", binName);
       await assertShimAvailable(shimName, join(BIN_DIR, shimName), packageId, version, appName, shimTarget);
       await writeAppState(appName, packageId, version, cachedProvenance);
       await writeShimState(shimName, packageId, version, shimTarget);
+      if (installOpts.alias) await linkAliases(packageId, appName, version, binNames, aliases, cachedProvenance);
       if (!installOpts.suppressOutput) {
         console.log(`Already installed: ${packageId}:${version}.${liveSourceSuffix(cachedProvenance)}`);
         await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
@@ -3291,7 +3309,8 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
         cachedProvenance,
       );
     }
-    await removeObsoleteOwnedShims(packageId, new Set(shimNames));
+    const relinkedAliases = await linkAliases(packageId, appName, version, binNames, aliases, cachedProvenance);
+    await removeObsoleteOwnedShims(packageId, new Set([...shimNames, ...relinkedAliases]));
     if (!installOpts.suppressOutput) {
       console.log(`Relinked existing: ${packageId}:${version}.`);
       await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
@@ -3325,11 +3344,13 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
   if (artifactSha256) {
     provenance = { ...(provenance ?? {}), artifactSha256 };
   }
+  provenance = withAliases(provenance);
 
   for (const [index, candidate] of binNames.entries()) {
     await linkAppBinaries(packageId, appName, version, candidate, shimNames[index], provenance);
   }
-  await removeObsoleteOwnedShims(packageId, new Set(shimNames));
+  const linkedAliases = await linkAliases(packageId, appName, version, binNames, aliases, provenance);
+  await removeObsoleteOwnedShims(packageId, new Set([...shimNames, ...linkedAliases]));
   if (!installOpts.suppressOutput) {
     await postInstallVerify(packageId, appName, version, infoObj, binName, shimName);
     printPackageNotes(infoObj);
@@ -3613,14 +3634,15 @@ function printPackageNotes(infoObj: ScoopixApp) {
   for (const note of notes) console.log(`  ${note}`);
 }
 
-async function printShadowedCommandHints(shimNames: string[]) {
+/** Other commands on PATH (outside ~/.scoopix/bin) with the name of a shim; `first` when it runs instead of ours. */
+async function findPathCollisions(shimNames: string[]): Promise<{ command: string; found: string; first: boolean }[]> {
   const windows = Deno.build.os === "windows";
   const norm = (path: string) => (windows ? path.toLowerCase() : path).replace(/[\\/]+$/, "");
   const dirs = (Deno.env.get("PATH") ?? "").split(windows ? ";" : ":").filter(Boolean);
   const ownIndex = dirs.findIndex((dir) => norm(dir) === norm(BIN_DIR));
   const extensions = windows ? ["", ".exe", ".cmd", ".bat", ".ps1"] : [""];
   const commands = [...new Set(shimNames.map((name) => name.replace(/\.(exe|cmd|bat|ps1)$/i, "")))];
-  let suggestHash = false;
+  const hits: { command: string; found: string; first: boolean }[] = [];
   for (const command of commands) {
     for (const [index, dir] of dirs.entries()) {
       if (norm(dir) === norm(BIN_DIR)) continue;
@@ -3633,16 +3655,101 @@ async function printShadowedCommandHints(shimNames: string[]) {
         }
       }
       if (!found) continue;
-      if (ownIndex < 0 || index < ownIndex) {
-        console.log(`Note: '${command}' at ${found} comes before ${BIN_DIR} on PATH, so it still runs instead of the scoopix one.`);
-      } else {
-        console.log(`Note: another '${command}' is on PATH at ${found}; the scoopix one comes first.`);
-        suggestHash = true;
-      }
+      hits.push({ command, found, first: ownIndex < 0 || index < ownIndex });
       break;
     }
   }
+  return hits;
+}
+
+async function printShadowedCommandHints(shimNames: string[]) {
+  let suggestHash = false;
+  for (const { command, found, first } of await findPathCollisions(shimNames)) {
+    if (first) {
+      console.log(`Note: '${command}' at ${found} comes before ${BIN_DIR} on PATH, so it still runs instead of the scoopix one.`);
+    } else {
+      console.log(`Note: another '${command}' is on PATH at ${found}; the scoopix one comes first.`);
+      suggestHash = true;
+    }
+  }
   if (suggestHash) console.log("If Bash still runs the other one, clear its command cache with: hash -r");
+}
+
+/**
+ * What install does when a command name is already on PATH outside ~/.scoopix/bin (`--on-collision`, default from
+ * SCOOPIX_ON_COLLISION): `warn` installs and notes it (default), `fail` refuses the install, `alias` installs only
+ * with `--alias <name>`, a second, unambiguous name for the command.
+ */
+type CollisionPolicy = "warn" | "fail" | "alias";
+const COLLISION_POLICIES: CollisionPolicy[] = ["warn", "fail", "alias"];
+
+function collisionPolicy(opts: { onCollision?: string }): CollisionPolicy {
+  const value = opts.onCollision ?? Deno.env.get("SCOOPIX_ON_COLLISION") ?? "warn";
+  if (!COLLISION_POLICIES.includes(value as CollisionPolicy)) {
+    throw new Error(`--on-collision must be one of ${COLLISION_POLICIES.join(", ")}, not '${value}'`);
+  }
+  return value as CollisionPolicy;
+}
+
+/** Applies the collision policy before anything is installed; an alias itself must never collide. */
+async function checkPathCollisions(shimNames: string[], opts: { onCollision?: string; alias?: string }) {
+  const policy = collisionPolicy(opts);
+  if (opts.alias) {
+    assertSafeShimName(opts.alias, "--alias");
+    const taken = await findPathCollisions([opts.alias]);
+    if (taken.length) throw new Error(`--alias ${opts.alias}: that name is already on PATH at ${taken[0].found}; pick another`);
+  }
+  if (policy === "warn") return;
+  const hits = await findPathCollisions(shimNames);
+  if (hits.length === 0) return;
+  const list = hits.map(({ command, found }) => `'${command}' (${found})`).join(", ");
+  if (policy === "fail") {
+    throw new Error([
+      `command collision: ${list} is already on PATH; --on-collision fail refuses the install.`,
+      "Rename the command with --as <name> (or --shim-prefix <prefix>), or allow it with --on-collision warn.",
+    ].join("\n"));
+  }
+  if (!opts.alias) {
+    throw new Error([
+      `command collision: ${list} is already on PATH; --on-collision alias needs a second name for it.`,
+      "Add --alias <name> (both names are installed), or rename the command with --as <name>.",
+    ].join("\n"));
+  }
+  warn(`${list} is already on PATH; also installing it as '${opts.alias}'`);
+}
+
+/**
+ * The alias names for the primary command, and the binaries they point to: `--alias`, else the aliases recorded
+ * by an earlier install of the same package (so upgrades and reinstalls keep them). Launcher pairs (`tool` and
+ * `tool.cmd`) get both alias forms; an .exe keeps its extension on Windows, like `--as`.
+ */
+function aliasShims(binNames: string[], aliases: string[]): [bin: string, shim: string][] {
+  const primary = binNames[0];
+  const targets = binNames.filter((bin) => bin === primary || bin === `${primary}.cmd`);
+  return aliases.flatMap((alias) =>
+    targets.map((bin): [string, string] => [bin, /\.cmd$/i.test(bin) ? `${alias}.cmd` : requestedShimName(alias, bin)])
+  );
+}
+
+async function requestedAliases(appName: string, packageId: string, opts: { alias?: string }): Promise<string[]> {
+  if (opts.alias) return [opts.alias];
+  const previous = await readAppState(appName);
+  const recorded = previous?.owner === packageId ? previous.provenance?.aliases : undefined;
+  return Array.isArray(recorded) ? recorded.filter((value): value is string => typeof value === "string") : [];
+}
+
+/** Links the alias shims; returns their names (to keep them from removeObsoleteOwnedShims). */
+async function linkAliases(
+  packageId: string,
+  appName: string,
+  version: string,
+  binNames: string[],
+  aliases: string[],
+  provenance?: Record<string, unknown>,
+): Promise<string[]> {
+  const shims = aliasShims(binNames, aliases);
+  for (const [bin, shim] of shims) await linkAppBinaries(packageId, appName, version, bin, shim, provenance);
+  return shims.map(([, shim]) => shim);
 }
 
 /** Writes `<bin>w.exe` (see ensureWindowlessTwin) and puts it on PATH as `<shim>w.exe`, like javaw next to java. */
@@ -5447,6 +5554,7 @@ const AUTOTESTS = [
   "bucket-autoupdate",
   "desktop-entries",
   "rbang-detect",
+  "path-collisions",
   "locks",
   "install-force",
   "install-alias",
@@ -5481,6 +5589,10 @@ async function runAutotest(test = "all") {
   }
   if (test === "desktop-entries") {
     await testDesktopEntries();
+    return;
+  }
+  if (test === "path-collisions") {
+    await testPathCollisions();
     return;
   }
   if (test === "list") {
@@ -5946,6 +6058,7 @@ async function runAutotest(test = "all") {
     await testBucketAutoupdate();
     testRbangDetect();
     await testDesktopEntries();
+    await testPathCollisions();
     console.log("autotest passed");
   } finally {
     configureScoopixHome(originalHome);
@@ -5973,6 +6086,70 @@ function testRbangDetect() {
 
 /** bucket autoupdate: newest version applied in place (formatting kept), pinned hash refreshed, one git commit. */
 /** shortcut/autostart: entries point at current/bin, carry the arguments, and go away on uninstall. */
+/** --on-collision warn|fail|alias and --alias, against a command of the same name elsewhere on PATH. */
+async function testPathCollisions() {
+  status("autotest: command name collisions on PATH (--on-collision, --alias)");
+  const root = await Deno.makeTempDir({ prefix: "scoopix-collisions-" });
+  const originalHome = USER_HOME;
+  const originalPath = Deno.env.get("PATH") ?? "";
+  const failure = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    return "";
+  };
+  try {
+    configureScoopixHome(root);
+    const other = join(root, "other-bin");
+    await ensureDir(other);
+    await Deno.writeTextFile(join(other, "clash"), "#!/bin/sh\necho other\n");
+    Deno.env.set("PATH", [other, BIN_DIR].join(Deno.build.os === "windows" ? ";" : ":"));
+    const bucket = join(root, "ctest.json");
+    await Deno.writeTextFile(bucket, JSON.stringify({ clash: { version: "1.0", url: "data:text/plain,clash-1.0", bin: "clash" } }));
+    await addBucket(bucket, "ctest");
+    const shimsNow = async () => {
+      const names: string[] = [];
+      if (await exists(BIN_DIR)) for await (const entry of Deno.readDir(BIN_DIR)) names.push(entry.name);
+      return names.filter((name) => name.startsWith("clash")).sort().join(",");
+    };
+
+    const failed = await failure(() => installApp("ctest/clash", { suppressOutput: true, onCollision: "fail" }));
+    assertIncludes(failed, "command collision: 'clash'", "fail policy should refuse a command already on PATH");
+    assertIncludes(failed, "--as <name>", "fail policy should suggest renaming");
+    if (await readAppState("clash") || await shimsNow()) throw new Error("fail policy should install nothing");
+
+    const noAlias = await failure(() => installApp("ctest/clash", { suppressOutput: true, onCollision: "alias" }));
+    assertIncludes(noAlias, "--alias <name>", "alias policy should require --alias");
+    if (await readAppState("clash")) throw new Error("alias policy without --alias should install nothing");
+
+    const takenAlias = await failure(() => checkPathCollisions(["x"], { alias: "clash" }));
+    assertIncludes(takenAlias, "already on PATH", "an alias must not collide itself");
+    assertIncludes(await failure(() => checkPathCollisions(["x"], { onCollision: "maybe" })), "--on-collision must be one of", "unknown policy");
+    if (await failure(() => checkPathCollisions(["clash"], {}))) throw new Error("warn (default) should allow the collision");
+    if (await failure(() => checkPathCollisions(["clash-renamed"], { onCollision: "fail" }))) throw new Error("a renamed command does not collide");
+
+    await installApp("ctest/clash", { suppressOutput: true, onCollision: "alias", alias: "clash2" });
+    if (await shimsNow() !== "clash,clash2") throw new Error(`alias install should link clash and clash2, got ${await shimsNow()}`);
+    const aliasTarget = await Deno.realPath(join(BIN_DIR, "clash2"));
+    if (aliasTarget !== await Deno.realPath(join(BIN_DIR, "clash"))) throw new Error("the alias should run the same program");
+    if (JSON.stringify((await readAppState("clash"))?.provenance?.aliases) !== '["clash2"]') throw new Error("the alias should be recorded");
+
+    // A reinstall without --alias keeps the recorded alias, which also satisfies the alias policy.
+    await installApp("ctest/clash", { suppressOutput: true, onCollision: "alias", ignoreDownloadCache: true });
+    if (await shimsNow() !== "clash,clash2") throw new Error(`reinstall should keep the alias, got ${await shimsNow()}`);
+
+    await uninstallApp("clash");
+    if (await shimsNow()) throw new Error(`uninstall should remove the command and its alias, got ${await shimsNow()}`);
+    console.log("autotest passed: path-collisions");
+  } finally {
+    Deno.env.set("PATH", originalPath);
+    configureScoopixHome(originalHome);
+    await Deno.remove(root, { recursive: true }).catch(() => {});
+  }
+}
+
 async function testDesktopEntries() {
   status("autotest: shortcut and autostart entries");
   const root = await Deno.makeTempDir({ prefix: "scoopix-desktop-" });
@@ -6329,6 +6506,11 @@ await new Command()
   .option("--approve-rustc-build", "Allow compiling downloaded Rust source with local rustc")
   .option("--live", "Record a direct local source as live-followed for upgrade refreshes")
   .option("--as <name:string>", "Install the primary command shim under this name")
+  .option("--alias <name:string>", "Also install the main command under this second name (kept on upgrade)")
+  .option(
+    "--on-collision <policy:string>",
+    "When a command name is already on PATH: warn (default), fail, or alias (requires --alias); default from SCOOPIX_ON_COLLISION",
+  )
   .option("--name <name:string>", "Set the app identity for direct source and .msi installs")
   .option("--shim-prefix <prefix:string>", "Prefix all installed command shim names")
   .option("--aria2", "Use aria2c for HTTP(S) downloads instead of the built-in downloader")
@@ -6358,6 +6540,8 @@ await new Command()
           approveRustcBuild: opts.approveRustcBuild,
           live: opts.live,
           as: opts.as,
+          alias: opts.alias,
+          onCollision: opts.onCollision,
           name: opts.name,
           shimPrefix: opts.shimPrefix,
           version: opts.version,

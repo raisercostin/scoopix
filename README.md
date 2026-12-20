@@ -190,6 +190,21 @@ After uninstalling a command, Bash can keep a stale command-path cache for the c
 hash -r
 ```
 
+What happens when a command name is already on PATH outside `~/.scoopix/bin` is set with `--on-collision`, or for every install with `SCOOPIX_ON_COLLISION`:
+
+| policy | effect |
+| --- | --- |
+| `warn` (default) | install, and note the other command |
+| `fail` | refuse the install; rename with `--as` or `--shim-prefix`, or allow with `--on-collision warn` |
+| `alias` | install only with `--alias <name>`: both names are installed, and the alias always runs the scoopix one |
+
+```bash
+scoopix install main/sudo --on-collision fail                 # stops if another sudo is on PATH
+scoopix install main/sudo --on-collision alias --alias sudo2  # sudo and sudo2
+```
+
+An alias is recorded and kept on upgrade and reinstall, and uninstall removes it. The alias itself must not be on PATH already. `--alias` also works without the policy.
+
 `install` also notes other commands with the same name on PATH. If the scoopix one comes first, Bash may still run the other one from its cache until you run `hash -r`. If the other one comes first on PATH, it wins until you move `~/.scoopix/bin` earlier.
 
 ### Start menu entry and autostart
