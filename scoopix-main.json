@@ -43,7 +43,7 @@
     }
   },
   "simplex": {
-    "version": "7.1.7",
+    "version": "7.1.10",
     "description": "SimpleX Chat desktop: private messenger without user identifiers",
     "homepage": "https://simplex.chat/",
     "license": "AGPL-3.0",
@@ -55,8 +55,8 @@
     },
     "arch": {
       "windows-x86_64": {
-        "url": "https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.7/simplex-desktop-windows-x86_64.msi",
-        "sha256": "d5b7517120522af7d742ccab051a06cb7f1dd0b3e657f024c339ed6bd984b995",
+        "url": "https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.10/simplex-desktop-windows-x86_64.msi",
+        "sha256": "a750260de75796027b6066ec0b9ad560768797fca875f056b80dc1db7982000b",
         "extract": "msi",
         "extractRoot": "SimpleX",
         "bin": "SimpleX.exe",
