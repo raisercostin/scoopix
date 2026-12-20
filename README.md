@@ -2,6 +2,58 @@
 
 **Scoopix** is a small package installer for command-line tools and operational artifacts. It keeps the useful parts of [Scoop](https://scoop.sh/) - buckets, manifests, per-version installs, and shims - but is designed to run from a single Deno script across Linux, Synology NAS, Entware, WSL, Git Bash, and Windows-aware workflows.
 
+## Quick start
+
+1. Install [Deno](https://docs.deno.com/runtime/getting_started/installation/), once:
+
+   ```bash
+   curl -fsSL https://deno.land/install.sh | sh     # Linux, macOS, WSL, Synology
+   irm https://deno.land/install.ps1 | iex          # Windows PowerShell
+   ```
+
+2. Install an app in one line, without installing scoopix itself:
+
+   ```bash
+   deno run -A https://github.com/raisercostin/scoopix/raw/refs/heads/main/scoopix.ts install main/micro
+   ```
+
+   To keep the `scoopix` command for later installs, upgrades and uninstalls:
+
+   ```bash
+   deno install --global -A -f -n scoopix https://github.com/raisercostin/scoopix/raw/refs/heads/main/scoopix.ts
+   scoopix install main/micro
+   ```
+
+Apps go to `~/.scoopix/apps`, and their commands to `~/.scoopix/bin`. The first install adds that folder to PATH, so open a new terminal afterwards. Nothing needs root or admin rights.
+
+What the `main` bucket installs today (`scoopix list` shows the current list):
+
+| app | what it is | platforms |
+| --- | --- | --- |
+| `micro` | terminal text editor | Windows, Linux x86_64 / aarch64 / armv7 |
+| `fd` | fast, friendly `find` | Linux x86_64 / aarch64 |
+| `rsync` | rsync with a matching ssh, self-contained | Windows |
+| `simplex` | SimpleX Chat desktop, a private messenger | Windows |
+| `ipatool` | download iOS App Store packages (.ipa) | Windows |
+| `arangodb` | ArangoDB multi-model database | Windows (Linux: `arangodb312-linux-generic`) |
+| `sudo` | UAC elevation from the command line, built from source | Windows |
+| `rbang` | run Rust scripts with crate dependencies (jbang for Rust) | Windows, Linux |
+| `rtee` | run a command and log its input and output as markdown | Windows, Linux |
+| `rhash` | hash sums, built from source | Linux x86_64 |
+| `wireguard` | WireGuard tools and the Synology kernel module, built from source | Synology, Linux |
+
+Packages built from source ask for approval first, for example `--approve-rustc-build`.
+
+No bucket entry is needed for:
+
+```bash
+scoopix install https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.10/simplex-desktop-windows-x86_64.msi
+scoopix install ./tool.rs                        # a single-file Rust script, built with rustc or rbang
+scoopix install ./tool.ts                        # a Deno script
+```
+
+Everyday commands: `scoopix list`, `scoopix upgrade`, `scoopix uninstall micro`, `scoopix --help`.
+
 The core idea is simple: a bucket is a JSON catalog, each app describes where its artifact or source comes from, and Scoopix installs it into **user space** under `~/.scoopix` instead of mutating system package state. That makes it useful on machines where `apt`, `opkg`, `snap`, Homebrew, or administrative installs are unavailable, too heavy, or too global.
 
 Scoopix has evolved from "Scoop for Synology/Linux" into a more general installer layer:
@@ -50,14 +102,14 @@ Source: https://github.com/raisercostin/scoopix/blob/main/scoopix.ts
 - Public install:
 
   ```bash
-  deno install --allow-all --force --name=scoopix https://github.com/raisercostin/scoopix/raw/refs/heads/main/scoopix.ts
+  deno install --global --allow-all --force --name=scoopix https://github.com/raisercostin/scoopix/raw/refs/heads/main/scoopix.ts
   scoopix --version
   ```
 
 - Dev install:
 
   ```bash
-  deno install --allow-all --force --name=scoopix $PWD/scoopix.ts
+  deno install --global --allow-all --force --name=scoopix $PWD/scoopix.ts
   scoopix --version
   ```
 
