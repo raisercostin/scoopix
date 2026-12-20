@@ -350,6 +350,18 @@ ownurls --version                                             # 0.1.0-20261130T1
 - `--approve-rustc-build` also covers downloading crates from crates.io and running their build scripts.
 - Remote rbang scripts are built from the downloaded file; ones that declare `//SOURCES` or `//FILES` are refused, since only the main file is downloaded.
 
+### Three ways to install and keep an app current
+
+| way | example | who finds new versions | what is verified |
+| --- | --- | --- | --- |
+| **bucket** | `scoopix install main/simplex --from-bucket`, `upgrade --from-bucket` | the bucket maintainer: `scoopix bucket autoupdate`, run daily, bumps and pins each app | the sha256 pinned in the bucket |
+| **bucketless (peer to peer)** | `scoopix install https://github.com/.../v7.1.7/simplex-desktop-windows-x86_64.msi` | each installer: `upgrade` looks up the latest GitHub release and takes the same asset, with the version in its name replaced | nothing pinned: the download's sha256 is recorded per install |
+| **bucket plus upstream updates** (the default) | `scoopix install main/simplex`, `scoopix upgrade simplex` | the installer, from the bucket entry's `versionsFinder`, also between maintainer bumps | the pinned sha256 for the bucket's version; a newer version has no pin yet, and its download hash is recorded |
+
+- **Bucket:** someone has to maintain it, but every install of a version is checked against one reviewed hash.
+- **Bucketless:** needs no maintenance, because each installer does the update work itself. It works for GitHub release downloads; any other url stays pinned to the file it names.
+- **Bucket plus upstream updates:** keeps the bucket's name, install rules and hashes, and gets new releases without waiting for the bucket.
+
 ### Upgrade and version selection
 
 Scoopix separates three responsibilities:

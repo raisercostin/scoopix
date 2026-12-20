@@ -983,9 +983,10 @@ async function discoverVersions(appId: string, infoObj: ScoopixApp): Promise<str
   return uniqueSortedVersions(versions);
 }
 
-function replaceVersionInValue(value: unknown, oldVersion: string, newVersion: string): unknown {
+/** `dropPins`: leave out `sha256`, for installing a version the bucket has no pinned hash for. */
+function replaceVersionInValue(value: unknown, oldVersion: string, newVersion: string, dropPins = false): unknown {
   if (typeof value === "string") return value.split(oldVersion).join(newVersion);
-  if (Array.isArray(value)) return value.map((item) => replaceVersionInValue(item, oldVersion, newVersion));
+  if (Array.isArray(value)) return value.map((item) => replaceVersionInValue(item, oldVersion, newVersion, dropPins));
   if (value && typeof value === "object") {
     const result: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
@@ -993,7 +994,9 @@ function replaceVersionInValue(value: unknown, oldVersion: string, newVersion: s
         result[key] = child;
         continue;
       }
-      result[key] = replaceVersionInValue(child, oldVersion, newVersion);
+      // A pinned hash belongs to the bucket's version: another version has no pin (bucket autoupdate adds one).
+      if (dropPins && key === "sha256" && oldVersion !== newVersion) continue;
+      result[key] = replaceVersionInValue(child, oldVersion, newVersion, dropPins);
     }
     return result;
   }
@@ -1545,7 +1548,7 @@ async function resolveUpgradeTarget(app: string, opts: any = {}): Promise<{
     return { app: baseApp, appName, bucket, bucketVersion, targetVersion, info: infoObj, source: "bucket" };
   }
 
-  const resolvedInfo = replaceVersionInValue(infoObj, bucketVersion, targetVersion) as ScoopixApp;
+  const resolvedInfo = replaceVersionInValue(infoObj, bucketVersion, targetVersion, true) as ScoopixApp;
   resolvedInfo.version = targetVersion;
   return { app: baseApp, appName, bucket, bucketVersion, targetVersion, info: resolvedInfo, source: "source" };
 }
@@ -1689,6 +1692,30 @@ async function upgradeDirectLocalSource(app: string, opts: any = {}): Promise<bo
   return current !== installed || Boolean(opts.ignoreBuildCache || opts.ignoreDownloadCache || opts.forceArtifactBuild);
 }
 
+/**
+ * Upgrades without a bucket: for a GitHub release download url (`github.com/<owner>/<repo>/releases/download/<tag>/
+ * <file>`), the same asset in the latest release (or in the release of `version`), with the old version in the file
+ * name replaced by the new one. Null when the url is not such a download; an error when the release has no
+ * matching asset.
+ */
+async function githubReleaseAssetUrl(url: string, version?: string): Promise<{ url: string; tag: string; repo: string } | null> {
+  const match = url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/?#]+)$/);
+  if (!match) return null;
+  const [, owner, repo, tag, file] = match;
+  const prefix = tag.match(/^[^\d]*/)?.[0] ?? "";
+  const oldVersion = tag.slice(prefix.length);
+  const api = `https://api.github.com/repos/${owner}/${repo}/releases/${version ? `tags/${prefix}${version}` : "latest"}`;
+  const response = await fetch(api, { headers: { accept: "application/vnd.github+json" } });
+  if (!response.ok) throw new Error(`GitHub release lookup failed for ${owner}/${repo}: HTTP ${response.status} from ${api}`);
+  const release = await response.json();
+  const newTag = String(release.tag_name ?? "");
+  const newVersion = newTag.startsWith(prefix) ? newTag.slice(prefix.length) : newTag;
+  const wanted = oldVersion ? file.replaceAll(oldVersion, newVersion) : file;
+  const asset = (release.assets ?? []).find((item: { name?: string }) => item.name === wanted);
+  if (!asset) throw new Error(`${owner}/${repo} release ${newTag} has no asset named ${wanted} (installed from ${url})`);
+  return { url: String(asset.browser_download_url), tag: newTag, repo: `${owner}/${repo}` };
+}
+
 async function upgradeApp(app: string, opts: any = {}): Promise<boolean> {
   const parsed = parseVersionedAppSpec(app);
   const name = parsed.app.split("/").pop()!;
@@ -1699,7 +1726,14 @@ async function upgradeApp(app: string, opts: any = {}): Promise<boolean> {
       throw new Error(`'${name}' is installed as ${state!.owner}, not ${parsed.app}`);
     }
     if (opts.fromBucket || opts.updateBucketManifest) throw new Error("A bucketless source has no bucket manifest");
-    await installApp(sourceUrl, { ...opts, name, version: opts.version ?? parsed.version });
+    const requested = opts.version ?? parsed.version;
+    const release = await githubReleaseAssetUrl(sourceUrl, requested);
+    if (release && release.url !== sourceUrl) {
+      console.log(`${state!.owner}: ${release.tag} is ${requested ? "the requested" : "the latest"} release of ${release.repo}; installing ${release.url}`);
+    } else if (!release) {
+      info(`upgrade: ${sourceUrl} is not a GitHub release download; reinstalling it as is`);
+    }
+    await installApp(release?.url ?? sourceUrl, { ...opts, name, version: requested });
     return (await installedVersion(name)) !== state!.version || Boolean(opts.ignoreBuildCache || opts.ignoreDownloadCache);
   }
   const directSourceChanged = await upgradeDirectLocalSource(app, opts);
@@ -1932,6 +1966,7 @@ async function downloadAndInstall(
     await Deno.chmod(target, 0o755).catch(() => {});
   }
   status(`[install] saved ${dest}`);
+  return cacheFile;
 }
 async function resolveAppInfo(
   app: string,
@@ -2429,7 +2464,7 @@ async function installFromArchives(appName: string, version: string, infoObj: Sc
 
 async function installFromBinary(infoObj: ScoopixApp, dest: string, opts: any): Promise<Record<string, unknown>> {
   info(`installApp: downloading binary from ${infoObj.url} -> ${dest}`);
-  await downloadAndInstall(
+  const cacheFile = await downloadAndInstall(
     infoObj.url!,
     dest,
     infoObj.extract,
@@ -2449,7 +2484,9 @@ async function installFromBinary(infoObj: ScoopixApp, dest: string, opts: any): 
   return {
     sourceType: "url",
     url: infoObj.url,
-    ...(infoObj.sha256 ? { downloadSha256: infoObj.sha256.toLowerCase() } : {}),
+    // Pinned or not, the hash of what was installed is recorded (unpinned: a newer upstream version, or no pin yet).
+    downloadSha256: infoObj.sha256?.toLowerCase() ?? await sha256File(cacheFile),
+    ...(infoObj.sha256 ? {} : { downloadPinned: false }),
   };
 }
 
@@ -3187,7 +3224,7 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
         `${appId}: version ${requestedVersion} was not found in versionsFinder. Available: ${versions.join(", ")}`,
       );
     }
-    infoObj = replaceVersionInValue(resolved.info, resolved.version, requestedVersion) as ScoopixApp;
+    infoObj = replaceVersionInValue(resolved.info, resolved.version, requestedVersion, true) as ScoopixApp;
     infoObj.version = requestedVersion;
     version = requestedVersion;
   }
@@ -5977,6 +6014,11 @@ async function runAutotest(test = "all") {
     const alphaManifestBeforeUpgrade = JSON.parse(await Deno.readTextFile(alphaBucket));
     delete alphaManifestBeforeUpgrade.same.healthcheck;
     await Deno.writeTextFile(alphaBucket, JSON.stringify(alphaManifestBeforeUpgrade));
+
+    const otherVersion = replaceVersionInValue({ url: "https://x/1.0/a.zip", sha256: "ab".repeat(32) }, "1.0", "2.0", true) as ScoopixApp;
+    if (otherVersion.sha256 || otherVersion.url !== "https://x/2.0/a.zip") {
+      throw new Error(`another version must not keep the bucket version's sha256 pin: ${JSON.stringify(otherVersion)}`);
+    }
 
     status("autotest: upgrade supports app@version for exact source-resolved versions");
     await upgradeApps("alpha/same@2.0", {});
