@@ -42,6 +42,28 @@
       }
     }
   },
+  "simplex": {
+    "version": "7.1.7",
+    "description": "SimpleX Chat desktop: private messenger without user identifiers",
+    "homepage": "https://simplex.chat/",
+    "license": "AGPL-3.0",
+    "type": "bin",
+    "versionsFinder": {
+      "url": "https://api.github.com/repos/simplex-chat/simplex-chat/releases",
+      "type": "github-releases",
+      "pattern": "^v?(\\d+\\.\\d+\\.\\d+)$"
+    },
+    "arch": {
+      "windows-x86_64": {
+        "url": "https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.7/simplex-desktop-windows-x86_64.msi",
+        "sha256": "d5b7517120522af7d742ccab051a06cb7f1dd0b3e657f024c339ed6bd984b995",
+        "extract": "msi",
+        "extractRoot": "SimpleX",
+        "bin": "SimpleX.exe",
+        "shim": "simplex"
+      }
+    }
+  },
   "micro": {
     "version": "2.0.15",
     "description": "A terminal-based text editor that feels like a modern IDE",
