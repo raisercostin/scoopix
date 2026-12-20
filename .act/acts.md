@@ -76,6 +76,8 @@
 - [x] `act74` Keep the live source mode on reinstall and upgrade; reinstall --live/--no-live #status/closed
 - [ ] `act75` build Go tools from source (local go, --approve-go-build), first ipatool-src #status/open
 - [ ] `act76` Add simplex to the raisercostin scoop bucket #status/open
+- [x] `act77` Install Windows .msi packages, from a bucket entry or a bare url/file #status/closed
+  - [ ] `act78` Say when a bare .msi url install is pinned and a bucket entry could upgrade it #status/open
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -344,6 +346,14 @@
 ### act76
 - 2026-12-20T15:45:32+02 #actor/actor01 created title="Add simplex to the raisercostin scoop bucket"
 
+### act77
+- 2026-12-20T15:50:18+02 #actor/actor01 created title="Install Windows .msi packages, from a bucket entry or a bare url/file"
+- 2026-12-20T15:50:25+02 #actor/actor01 closed reason="done: extract msi, bare .msi url/file installs, main/simplex; follow-up in subact"
+
+### act78
+- 2026-12-20T15:50:25+02 #actor/actor01 created title="Say when a bare .msi url install is pinned and a bucket entry could upgrade it"
+- 2026-12-20T15:50:25+02 #actor/actor01 moved parent="act77"
+
 ## Graph
 
 | Relation | From | To |
@@ -352,6 +362,7 @@
 | `contains` | `act59` | `act61` |
 | `contains` | `act59` | `act64` |
 | `contains` | `act61` | `act63` |
+| `contains` | `act77` | `act78` |
 
 ```mermaid
 flowchart LR
@@ -361,8 +372,11 @@ flowchart LR
   act61["act61 Plan: install //DEPS scripts by delegating to rbang (route, version, export exe, live, trust)"]
   act63["act63 rbang prerequisites ready (rbang 014f581, rbang act13): info tools version/inputs, export exe, RBANG_BUILDER, MSYS paths"]
   act64["act64 Live installs of rbang scripts run rbang run <source> (edit and run without upgrade)"]
+  act77["act77 Install Windows .msi packages, from a bucket entry or a bare url/file"]
+  act78["act78 Say when a bare .msi url install is pinned and a bucket entry could upgrade it"]
   act28 -->|contains| act54
   act59 -->|contains| act61
   act59 -->|contains| act64
   act61 -->|contains| act63
+  act77 -->|contains| act78
 ```
