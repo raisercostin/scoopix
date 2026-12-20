@@ -78,6 +78,7 @@
 - [ ] `act76` Add simplex to the raisercostin scoop bucket #status/open
 - [x] `act77` Install Windows .msi packages, from a bucket entry or a bare url/file #status/closed
   - [ ] `act78` Say when a bare .msi url install is pinned and a bucket entry could upgrade it #status/open
+- [x] `act79` Choose what install does when a command name is already on PATH #status/closed
 
 ## Authors
 - actor01 Local/User #actor/actor01
@@ -353,6 +354,10 @@
 ### act78
 - 2026-12-20T15:50:25+02 #actor/actor01 created title="Say when a bare .msi url install is pinned and a bucket entry could upgrade it"
 - 2026-12-20T15:50:25+02 #actor/actor01 moved parent="act77"
+
+### act79
+- 2026-12-20T15:58:25+02 #actor/actor01 created title="Choose what install does when a command name is already on PATH"
+- 2026-12-20T15:58:33+02 #actor/actor01 closed reason="done: --on-collision warn|fail|alias, --alias, autotest path-collisions"
 
 ## Graph
 
