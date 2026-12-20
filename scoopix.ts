@@ -2244,15 +2244,22 @@ async function installDirectMsi(source: string, opts: any): Promise<string> {
     if (!opts.keepTemp) await Deno.remove(tempDir, { recursive: true }).catch(() => {});
   }
   const fullProvenance = { ...provenance, bin: binName, artifactSha256: await sha256File(join(appDir, binName)) };
-  const [shimName] = resolveShimNames([binName], { version, shim: appName } as ScoopixApp, opts, await ownedShimStates(packageId));
-  if (await isAppLinked(appName, version, binName, shimName)) {
+  // Launchers, not a symlink to the exe: see msiCommand in installApp.
+  const command = opts.as ?? appName;
+  assertSafeShimName(command, "--as");
+  await writeLaunchers(appDir, command, join(appDir, binName), {}, {}, [], appDir, appName);
+  const launchers = launcherNames(command);
+  const shimNames = launchers.map((name) => `${opts.shimPrefix ?? ""}${name}`);
+  if (await isAppLinked(appName, version, launchers[0], shimNames[0])) {
     await writeAppState(appName, packageId, version, fullProvenance);
     console.log(`Already installed: ${packageId}:${version}.`);
   } else {
-    await linkAppBinaries(packageId, appName, version, binName, shimName, fullProvenance);
-    await removeObsoleteOwnedShims(packageId, new Set([shimName]));
+    for (const [index, launcher] of launchers.entries()) {
+      await linkAppBinaries(packageId, appName, version, launcher, shimNames[index], fullProvenance);
+    }
+    await removeObsoleteOwnedShims(packageId, new Set(shimNames));
   }
-  if (!opts.suppressOutput) await printShadowedCommandHints([shimName]);
+  if (!opts.suppressOutput) await printShadowedCommandHints(shimNames);
   return appName;
 }
 
@@ -3228,7 +3235,12 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
   }
 
   const packageId = `${bucket}/${appName}`;
-  const binNames = infoObj.archives ? linkedBinNames(infoObj, appName) : appBinNames(infoObj.bin, appName);
+  // An .msi app runs through launchers: a program like a jpackage launcher looks for its files next to the path it
+  // was started from, which for a symlink shim is ~/.scoopix/bin.
+  const msiCommand = infoObj.extract === "msi" && !infoObj.archives ? (infoObj.shim ?? appName) : null;
+  const binNames = infoObj.archives
+    ? linkedBinNames(infoObj, appName)
+    : msiCommand ? launcherNames(msiCommand) : appBinNames(infoObj.bin, appName);
   const shimNames = resolveShimNames(binNames, infoObj, installOpts, await ownedShimStates(packageId));
   const binName = binNames[0];
   const shimName = shimNames[0];
@@ -3300,6 +3312,11 @@ async function installApp(app: string, opts: any = {}): Promise<string | void> {
     }
   } else if (infoObj.archives) {
     provenance = await installFromArchives(appName, version, infoObj, appDir, opts);
+  } else if (msiCommand) {
+    const exe = join(appDir, appBinNames(infoObj.bin, appName)[0]);
+    provenance = await installFromBinary(infoObj, exe, { ...opts, appName, version, installRoot: appDir });
+    await writeLaunchers(appDir, msiCommand, exe, {}, {}, [], appDir, appName);
+    provenance = { ...provenance, bin: basename(exe) };
   } else {
     provenance = await installFromBinary(infoObj, dest, { ...opts, appName, version, installRoot: appDir });
   }
@@ -3759,6 +3776,9 @@ function desktopEntryPath(kind: DesktopEntryKind, appName: string): string | nul
 async function desktopEntryTarget(appName: string, command?: string): Promise<string> {
   const bin = join(APPS_DIR, appName, "current", "bin");
   if (!(await exists(bin))) throw new Error(`'${appName}' is not installed (no ${bin})`);
+  // An .msi app records its program; its command is a .cmd launcher, which would open a console window.
+  const recorded = (await readAppState(appName))?.provenance?.bin;
+  if (!command && typeof recorded === "string" && await exists(join(bin, recorded))) return join(bin, recorded);
   const name = command ?? appName;
   const candidates = Deno.build.os === "windows" ? (/\.(exe|cmd)$/i.test(name) ? [name] : [`${name}.exe`, `${name}.cmd`]) : [name];
   for (const candidate of candidates) {

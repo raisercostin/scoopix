@@ -237,7 +237,9 @@ For a bare `.msi` url or file, scoopix guesses what a manifest would say:
 - the name is the MSI ProductName (`SimpleX` -> `simplex`), or `--name`;
 - the version is the ProductVersion, else the version in the url;
 - the program is the shallowest `.exe` that is not an uninstaller or updater, and its folder becomes `bin`;
-- the shim is named after the app, and a desktop app gets a Start menu entry.
+- the command is named after the app, and a desktop app gets a Start menu entry that runs the program directly.
+
+The `simplex` command is a launcher (an sh script plus `simplex.cmd`), not a symlink to the exe. Some programs, such as jpackage launchers, look for their files next to the path they were started from. Started through a symlink in `~/.scoopix/bin`, SimpleX failed with `Error opening "...\.scoopix\bin\app\simplex.cfg"`.
 
 The download's sha256 is recorded. A bucket manifest uses `"extract": "msi"` with `extractRoot` and `bin`, like a zip.
 
